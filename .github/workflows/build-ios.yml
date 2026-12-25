@@ -1,0 +1,44 @@
+name: Build AMM Maps iOS (.ipa)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          xcodebuild -version
+
+      - name: Build AMM Maps iPhone App (Release, Unsigned)
+        run: |
+          xcodebuild \
+            -project AMMMaps.xcodeproj \
+            -scheme AMMMaps \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package Unsigned .ipa
+        run: |
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/AMMMaps.app build/Payload/
+          cd build
+          zip -r AMM-Maps-iOS-v3.0.0-unsigned.ipa Payload
+
+      - name: Upload .ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMM-Maps-iOS-v3.0.0-ipa
+          path: build/AMM-Maps-iOS-v3.0.0-unsigned.ipa

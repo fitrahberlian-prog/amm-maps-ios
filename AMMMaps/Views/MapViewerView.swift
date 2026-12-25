@@ -1,0 +1,1006 @@
+import SwiftUI
+
+struct MapZoomCommand: Equatable {
+    enum Action: Equatable {
+        case zoomIn
+        case zoomOut
+        case reset
+    }
+    let action: Action
+    let nonce = UUID()
+}
+
+/// Main interactive Map Viewer screen matching Android AMM Maps v2.7.0 layout:
+/// Floating dark-green top bar, dark live Coordinate + UTM + GPS + Elevation HUD strip,
+/// right-side circular FAB stack, Stakeout HUD card, and 5-action bottom pill bar.
+struct MapViewerView: View {
+    @ObservedObject var viewModel: MapViewModel
+    let map: PdfMapRecord
+    let isDark: Bool
+
+    @State private var showVectorPicker = false
+    @State private var showLayersSheet = false
+    @State private var showUtmZoneSheet = false
+    @State private var showElevationSheet = false
+    @State private var showStakeoutSheet = false
+    @State private var showMapInfoSheet = false
+    @State private var showAboutSheet = false
+    @State private var showExportDialog = false
+    @State private var showThemeSheet = false
+    @State private var showCompassSheet = false
+    @State private var showLocationSourceSheet = false
+    @State private var dismissedCompassAlert = false
+    @State private var zoomCommand: MapZoomCommand? = nil
+    @State private var latestCrosshairPagePoint = PagePoint(x: 0.5, y: 0.5)
+
+    var body: some View {
+        ZStack {
+            // Interactive Map Canvas (GeoPDF or OSM)
+            if map.isOsmMap {
+                InteractiveOsmMapView(
+                    map: map,
+                    basemapStyle: viewModel.osmBasemapStyle,
+                    placemarks: viewModel.placemarks,
+                    kmlLayers: viewModel.kmlLayers,
+                    gpsState: viewModel.gpsState,
+                    toolMode: viewModel.toolMode,
+                    measurePoints: viewModel.measurePoints,
+                    selectedPlacemarkId: viewModel.selectedPlacemark?.id,
+                    stakeoutTarget: viewModel.stakeoutTarget,
+                    jumpRequest: viewModel.osmJump,
+                    zoomCommand: zoomCommand,
+                    isDark: isDark,
+                    onCrosshairChanged: { geo in
+                        viewModel.crosshairGeo = geo
+                    },
+                    onPlacemarkTapped: { pm in
+                        viewModel.selectedPlacemark = pm
+                    },
+                    onKmlFeatureTapped: { feat in
+                        viewModel.selectedKmlFeature = feat
+                    },
+                    onLongPressGeo: { geo in
+                        viewModel.beginNewPlacemark(at: geo)
+                    },
+                    onMeasureTapGeo: { geo in
+                        viewModel.measurePoints.append(geo)
+                    }
+                )
+                .ignoresSafeArea()
+            } else {
+                InteractiveGeoPdfCanvasView(
+                    map: map,
+                    placemarks: viewModel.placemarks,
+                    kmlLayers: viewModel.kmlLayers,
+                    gpsState: viewModel.gpsState,
+                    toolMode: viewModel.toolMode,
+                    measurePoints: viewModel.measurePoints,
+                    selectedPlacemarkId: viewModel.selectedPlacemark?.id,
+                    stakeoutTarget: viewModel.stakeoutTarget,
+                    cameraJump: viewModel.cameraJump,
+                    zoomCommand: zoomCommand,
+                    isDark: isDark,
+                    onCrosshairChanged: { geo, pp in
+                        viewModel.crosshairGeo = geo
+                        latestCrosshairPagePoint = pp
+                    },
+                    onPlacemarkTapped: { pm in
+                        viewModel.selectedPlacemark = pm
+                    },
+                    onKmlFeatureTapped: { feat in
+                        viewModel.selectedKmlFeature = feat
+                    },
+                    onLongPressPoint: { geo, pp in
+                        viewModel.beginNewPlacemark(at: geo, pagePoint: pp)
+                    },
+                    onMeasureTap: { geo in
+                        viewModel.measurePoints.append(geo)
+                    },
+                    onCalibrateTap: { pp in
+                        viewModel.recordCalibrationPagePoint(pp)
+                    }
+                )
+                .ignoresSafeArea()
+            }
+
+            // Floating HUD Overlays
+            VStack(spacing: 0) {
+                topOverlay
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+
+                Spacer()
+
+                HStack(alignment: .bottom) {
+                    Spacer()
+                    rightFabCluster
+                }
+                .padding(.trailing, 10)
+                .padding(.bottom, 10)
+
+                bottomOverlay
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+            }
+        }
+        // MARK: - Sheets & Dialogs
+        .sheet(isPresented: $showVectorPicker) {
+            DocumentFilePicker(mode: .vectorLayer) { url in
+                viewModel.importVectorFile(from: url)
+            }
+        }
+        .sheet(isPresented: $showLayersSheet) {
+            LayersAndPointsSheet(
+                viewModel: viewModel,
+                isDark: isDark,
+                onImportVector: {
+                    showLayersSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        showVectorPicker = true
+                    }
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showUtmZoneSheet) {
+            IndonesiaUtmZonePickerSheet(
+                selectedZone: viewModel.selectedUtmZone,
+                isDark: isDark,
+                title: "Zona WGS 1984 UTM Indonesia",
+                subtitle: "Pilih zona UTM (46N–54S) untuk tampilan koordinat, Stakeout, dan impor DXF.",
+                allowAuto: true,
+                onSelect: { zone in
+                    viewModel.setUtmZone(zone)
+                    viewModel.showToast("Zona UTM: \(zone.shortCode)")
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $viewModel.pendingDxfImport) { pending in
+            IndonesiaUtmZonePickerSheet(
+                selectedZone: viewModel.effectiveUtmZone(for: nil),
+                isDark: isDark,
+                title: "Pilih Zona UTM untuk DXF",
+                subtitle: "File '\(pending.displayName).dxf' menggunakan koordinat meter UTM. Pilih zona WGS 1984 UTM Indonesia:",
+                allowAuto: false,
+                onSelect: { zone in
+                    viewModel.confirmPendingDxfWithUtmZone(zone)
+                },
+                onCancel: {
+                    viewModel.cancelPendingDxfImport()
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showElevationSheet) {
+            ElevationCalibrationSheet(viewModel: viewModel, isDark: isDark)
+                .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showStakeoutSheet) {
+            StakeoutInputSheet(
+                initialZone: viewModel.effectiveUtmZone(for: viewModel.crosshairGeo),
+                crosshairGeo: viewModel.crosshairGeo,
+                existingTarget: viewModel.stakeoutTarget,
+                isDark: isDark,
+                onStartStakeout: { target in
+                    viewModel.startStakeout(target)
+                }
+            )
+            .presentationDetents([.large])
+        }
+        .sheet(item: $viewModel.editingDraft) { draft in
+            PlacemarkEditorSheet(
+                initialDraft: draft,
+                viewModel: viewModel,
+                isDark: isDark
+            )
+            .presentationDetents([.large])
+        }
+        .sheet(item: $viewModel.selectedPlacemark) { pm in
+            PlacemarkDetailSheet(
+                placemark: pm,
+                utmZone: viewModel.selectedUtmZone,
+                isDark: isDark,
+                onEdit: { viewModel.beginEditPlacemark(pm) },
+                onStakeout: { viewModel.startStakeoutToPlacemark(pm) },
+                onFocus: {
+                    viewModel.selectedPlacemark = nil
+                    viewModel.focusOnPlacemark(pm)
+                },
+                onDelete: { viewModel.deletePlacemark(pm) }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $viewModel.selectedKmlFeature) { feat in
+            KmlFeatureDetailSheet(
+                feature: feat,
+                utmZone: viewModel.selectedUtmZone,
+                isDark: isDark,
+                onStakeout: {
+                    if let g = feat.primaryGeoPoint() {
+                        let z = viewModel.effectiveUtmZone(for: g)
+                        viewModel.selectedKmlFeature = nil
+                        viewModel.startStakeout(StakeoutTarget(
+                            label: feat.name.isEmpty ? "Fitur Vektor" : feat.name,
+                            geoPoint: g,
+                            inputSummary: GeoMath.formatCoordinate(g, format: .utm, utmZonePref: z),
+                            utmZone: z
+                        ))
+                    }
+                }
+            )
+            .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $viewModel.pendingCalibrationGeoPrompt) {
+            CalibrationCoordSheet(
+                pointNumber: viewModel.toolMode == .calibratePoint1 ? 1 : 2,
+                gpsGeo: viewModel.gpsState.geoPoint,
+                utmZone: viewModel.effectiveUtmZone(for: nil),
+                isDark: isDark,
+                onSubmit: { geo in
+                    viewModel.submitCalibrationGeoPoint(geo)
+                },
+                onCancel: {
+                    viewModel.cancelCalibration()
+                }
+            )
+            .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showMapInfoSheet) {
+            MapInfoSheet(map: map, isDark: isDark)
+                .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showAboutSheet) {
+            AboutAppSheet(isDark: isDark)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showThemeSheet) {
+            ThemeModePickerSheet(
+                selectedMode: viewModel.themeMode,
+                isDark: isDark,
+                onSelect: { viewModel.setThemeMode($0) }
+            )
+            .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showCompassSheet) {
+            CompassAndCalibrationSheet(
+                gpsState: viewModel.gpsState,
+                isDark: isDark
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showLocationSourceSheet) {
+            LocationSourcePickerSheet(isDark: isDark)
+                .presentationDetents([.medium])
+        }
+        .sheet(item: $viewModel.pendingExport) { payload in
+            switch payload.destination {
+            case .saveToDevice:
+                DocumentExportPicker(url: payload.url) { saved in
+                    if saved {
+                        viewModel.showToast("File \(payload.url.lastPathComponent) tersimpan di perangkat")
+                    }
+                }
+            case .airDrop:
+                ShareActivitySheet(
+                    items: [payload.url],
+                    excludedActivityTypes: [
+                        .addToReadingList,
+                        .assignToContact,
+                        .copyToPasteboard,
+                        .markupAsPDF,
+                        .openInIBooks,
+                        .postToFacebook,
+                        .postToFlickr,
+                        .postToTencentWeibo,
+                        .postToTwitter,
+                        .postToVimeo,
+                        .postToWeibo,
+                        .print,
+                        .saveToCameraRoll
+                    ]
+                )
+            case .whatsApp:
+                ShareActivitySheet(items: [payload.url])
+            case .otherPlatforms:
+                ShareActivitySheet(items: [payload.url])
+            }
+        }
+        .sheet(isPresented: $showExportDialog) {
+            ExportOptionsSheet(
+                pointCount: viewModel.placemarks.count,
+                isDark: isDark,
+                onExport: { asKmz, destination in
+                    if destination == .whatsApp,
+                       let waUrl = URL(string: "whatsapp://"),
+                       !UIApplication.shared.canOpenURL(waUrl) {
+                        viewModel.showToast("WhatsApp tidak terdeteksi — pilih aplikasi di menu berbagi")
+                    }
+                    if asKmz {
+                        viewModel.exportKmz(destination: destination)
+                    } else {
+                        viewModel.exportKml(destination: destination)
+                    }
+                }
+            )
+            .presentationDetents([.medium])
+        }
+    }
+
+    // MARK: - Top Floating Header + Live Coordinate/Elevation HUD Strip
+
+    private var topOverlay: some View {
+        VStack(spacing: 6) {
+            // Header Bar
+            HStack(spacing: 6) {
+                Button {
+                    viewModel.closeActiveMap()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 36, height: 36)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(map.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text(headerSubtitle)
+                        .font(.caption2)
+                        .foregroundColor(
+                            (map.isOsmMap || map.transform.isGeoreferenced)
+                                ? Color(hex: 0xA7F3D0)
+                                : Color(hex: 0xFDE68A)
+                        )
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    showThemeSheet = true
+                } label: {
+                    Image(systemName: viewModel.themeMode == .system
+                          ? "circle.lefthalf.filled"
+                          : (viewModel.themeMode == .light ? "sun.max.fill" : "moon.fill"))
+                        .font(.system(size: 16))
+                        .foregroundColor(isDark ? Color(hex: 0xFDE047) : .white)
+                        .frame(width: 34, height: 34)
+                }
+
+                Menu {
+                    Button {
+                        showLocationSourceSheet = true
+                    } label: {
+                        Label("Sumber Lokasi (GPS HP)", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+
+                    if map.isOsmMap {
+                        Menu("Basemap OSM") {
+                            ForEach(OsmBasemapStyle.allCases, id: \.self) { style in
+                                Button {
+                                    viewModel.setOsmBasemapStyle(style)
+                                } label: {
+                                    if viewModel.osmBasemapStyle == style {
+                                        Label(style.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(style.label)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        showThemeSheet = true
+                    } label: {
+                        Label("Tema Tampilan (\(viewModel.themeMode.label))", systemImage: "circle.lefthalf.filled")
+                    }
+
+                    if !map.isOsmMap {
+                        Button {
+                            viewModel.shareActivePdfMap()
+                        } label: {
+                            Label("Bagikan Peta PDF", systemImage: "square.and.arrow.up")
+                        }
+                    }
+
+                    Button {
+                        showMapInfoSheet = true
+                    } label: {
+                        Label("Info & Georeferensi Peta", systemImage: "info.circle")
+                    }
+
+                    Button {
+                        showExportDialog = true
+                    } label: {
+                        Label("Ekspor KMZ (Kompatibel Avenza)", systemImage: "doc.zipper")
+                    }
+
+                    if !map.isOsmMap {
+                        Button {
+                            viewModel.beginManualCalibration()
+                        } label: {
+                            Label("Kalibrasi Manual 2-Titik", systemImage: "viewfinder")
+                        }
+                    }
+
+                    Divider()
+
+                    Button {
+                        showAboutSheet = true
+                    } label: {
+                        Label("Tentang AMM Maps", systemImage: "building.2")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 19))
+                        .foregroundColor(.white)
+                        .frame(width: 34, height: 34)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(AMMTheme.headerBackground(isDark: isDark).opacity(0.95))
+                    .shadow(color: .black.opacity(0.28), radius: 5, x: 0, y: 2)
+            )
+
+            // Live Coordinate, UTM Zone, GPS & Calibrated Elevation HUD Strip
+            VStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    // Tap coordinate to cycle UTM -> DD -> DMS
+                    Button {
+                        viewModel.cycleCoordFormat()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(viewModel.coordFormat.rawValue)
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color(hex: 0x22C55E).opacity(0.24))
+                                .foregroundColor(Color(hex: 0x86EFAC))
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                            Text(liveCoordinateText)
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 4)
+
+                    // UTM Zone Chip
+                    Button {
+                        showUtmZoneSheet = true
+                    } label: {
+                        Text("UTM \(viewModel.selectedUtmZone.shortCode)")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(Color(hex: 0xFDE68A))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.12))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 8) {
+                    // GPS Fix Badge (tappable to open Sumber Lokasi sheet)
+                    Button {
+                        showLocationSourceSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: viewModel.gpsState.hasFix ? "location.fill" : "location.slash")
+                                .font(.system(size: 10))
+                                .foregroundColor(viewModel.gpsState.hasFix ? Color(hex: 0x4ADE80) : Color(hex: 0xFBBF24))
+                            Text(gpsBadgeText)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(.white.opacity(0.9))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Color.white.opacity(0.09))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 4)
+
+                    // Live Calibrated Elevation Badge (tappable to open Barometer/BM sheet)
+                    Button {
+                        showElevationSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "mountain.2.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(viewModel.gpsState.isBarometerCalibrated ? Color(hex: 0x38BDF8) : Color(hex: 0xCBD5E1))
+                            Text(elevationBadgeText)
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white)
+                            Text("• \(viewModel.gpsState.elevationSource)")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(viewModel.gpsState.isBarometerCalibrated ? Color(hex: 0x7DD3FC) : Color.white.opacity(0.75))
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.white.opacity(0.11))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(hex: isDark ? 0x060B13 : 0x0F172A, alpha: 0.90))
+            )
+
+            // Proactive Compass Calibration Notification Banner
+            if viewModel.gpsState.isCompassAvailable && viewModel.gpsState.compassNeedsCalibration && !dismissedCompassAlert {
+                CompassCalibrationBanner(
+                    onCalibrate: { showCompassSheet = true },
+                    onDismiss: { dismissedCompassAlert = true }
+                )
+            }
+
+            // Live Interactive Compass Badge
+            if viewModel.gpsState.isCompassAvailable {
+                HStack {
+                    CompassBadgeOverlay(gpsState: viewModel.gpsState) {
+                        showCompassSheet = true
+                    }
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private var headerSubtitle: String {
+        if map.isOsmMap {
+            return "Peta Dasar: \(viewModel.osmBasemapStyle.label) (OpenStreetMap)"
+        } else if map.transform.isGeoreferenced {
+            return map.transform.crsName
+        } else {
+            return "Non-Georef • Tekan ⋯ untuk kalibrasi 2-Titik"
+        }
+    }
+
+    private var liveCoordinateText: String {
+        if let geo = viewModel.crosshairGeo ?? viewModel.gpsState.geoPoint {
+            return GeoMath.formatCoordinate(geo, format: viewModel.coordFormat, utmZonePref: viewModel.selectedUtmZone)
+        }
+        return "Belum tergeoreferensi"
+    }
+
+    private var gpsBadgeText: String {
+        if viewModel.gpsState.hasFix {
+            if let acc = viewModel.gpsState.accuracyMeters {
+                return String(format: "GPS ±%.0fm", acc)
+            }
+            return "GPS Aktif"
+        }
+        return viewModel.gpsState.hasPermission ? "Mencari GPS..." : "GPS Standby"
+    }
+
+    private var elevationBadgeText: String {
+        if let alt = viewModel.gpsState.altitudeMeters {
+            return String(format: "Elev %.1f m", alt)
+        }
+        return "Elev -- m"
+    }
+
+    // MARK: - Right-Side Circular FAB Stack
+
+    private var rightFabCluster: some View {
+        VStack(spacing: 8) {
+            if map.isOsmMap {
+                mapFab(
+                    icon: "globe.asia.australia.fill",
+                    tint: Color(hex: 0x0284C7),
+                    bg: isDark ? Color(hex: 0x1E293B) : .white,
+                    action: { viewModel.cycleOsmBasemapStyle() }
+                )
+            }
+
+            mapFab(
+                icon: viewModel.gpsState.hasFix ? "location.fill" : "location",
+                tint: viewModel.gpsState.hasFix ? Color(hex: 0x2563EB) : AMMTheme.onSurface(isDark: isDark),
+                bg: isDark ? Color(hex: 0x1E293B) : .white,
+                action: { viewModel.focusOnGps() }
+            )
+
+            mapFab(
+                icon: "scope",
+                tint: viewModel.stakeoutTarget != nil ? .white : AMMTheme.stakeoutOrange,
+                bg: viewModel.stakeoutTarget != nil ? AMMTheme.stakeoutOrange : (isDark ? Color(hex: 0x1E293B) : .white),
+                action: { showStakeoutSheet = true }
+            )
+
+            mapFab(
+                icon: "ruler",
+                tint: viewModel.toolMode == .measureDistance ? .white : AMMTheme.onSurface(isDark: isDark),
+                bg: viewModel.toolMode == .measureDistance ? AMMTheme.amberAccent : (isDark ? Color(hex: 0x1E293B) : .white),
+                action: {
+                    if viewModel.toolMode == .measureDistance {
+                        viewModel.toolMode = .normal
+                        viewModel.measurePoints = []
+                    } else {
+                        viewModel.measurePoints = []
+                        viewModel.toolMode = .measureDistance
+                        viewModel.showToast("Ketuk titik-titik pada peta untuk mengukur jarak")
+                    }
+                }
+            )
+
+            mapFab(
+                icon: "plus",
+                tint: AMMTheme.onSurface(isDark: isDark),
+                bg: isDark ? Color(hex: 0x1E293B) : .white,
+                action: { zoomCommand = MapZoomCommand(action: .zoomIn) }
+            )
+
+            mapFab(
+                icon: "minus",
+                tint: AMMTheme.onSurface(isDark: isDark),
+                bg: isDark ? Color(hex: 0x1E293B) : .white,
+                action: { zoomCommand = MapZoomCommand(action: .zoomOut) }
+            )
+
+            mapFab(
+                icon: "arrow.down.right.and.arrow.up.left",
+                tint: AMMTheme.accent(isDark: isDark),
+                bg: isDark ? Color(hex: 0x1E293B) : .white,
+                action: { zoomCommand = MapZoomCommand(action: .reset) }
+            )
+            .accessibilityLabel("Zoom Out ke Seluruh Peta")
+        }
+    }
+
+    private func mapFab(icon: String, tint: Color, bg: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(tint)
+                .frame(width: 42, height: 42)
+                .background(
+                    Circle()
+                        .fill(bg.opacity(0.95))
+                        .shadow(color: .black.opacity(0.26), radius: 5, x: 0, y: 2)
+                )
+        }
+    }
+
+    // MARK: - Bottom Overlay (Stakeout HUD + Tool Mode Panel + 5-Action Pill Bar)
+
+    private var bottomOverlay: some View {
+        VStack(spacing: 8) {
+            if let target = viewModel.stakeoutTarget {
+                StakeoutHudCard(
+                    target: target,
+                    originGeo: viewModel.gpsState.geoPoint ?? viewModel.crosshairGeo,
+                    usingGpsOrigin: viewModel.gpsState.geoPoint != nil,
+                    utmZonePref: viewModel.selectedUtmZone,
+                    isDark: isDark,
+                    onFocus: { viewModel.focusOnStakeoutTarget() },
+                    onSavePoint: { viewModel.saveStakeoutAsPlacemark() },
+                    onEditTarget: { showStakeoutSheet = true },
+                    onClose: { viewModel.clearStakeout() }
+                )
+            }
+
+            if viewModel.toolMode != .normal {
+                activeToolPanel
+            }
+
+            // 5-Action Bottom Pill Bar (matches Android MapViewerScreen 1:1)
+            HStack(spacing: 4) {
+                bottomPillButton(
+                    icon: "mappin.and.ellipse",
+                    label: "Tambah Titik",
+                    highlight: viewModel.toolMode == .dropPinCrosshair
+                ) {
+                    if viewModel.toolMode == .dropPinCrosshair {
+                        viewModel.beginNewPlacemark(at: viewModel.crosshairGeo, pagePoint: latestCrosshairPagePoint)
+                    } else {
+                        viewModel.toolMode = .dropPinCrosshair
+                    }
+                }
+
+                bottomPillButton(
+                    icon: "scope",
+                    label: "Stakeout",
+                    highlight: viewModel.stakeoutTarget != nil
+                ) {
+                    showStakeoutSheet = true
+                }
+
+                bottomPillButton(
+                    icon: "doc.badge.plus",
+                    label: "KMZ / DXF",
+                    highlight: false
+                ) {
+                    showVectorPicker = true
+                }
+
+                bottomPillButton(
+                    icon: "square.3.layers.3d",
+                    label: "Titik (\(viewModel.placemarks.count))",
+                    highlight: false
+                ) {
+                    showLayersSheet = true
+                }
+
+                bottomPillButton(
+                    icon: "square.and.arrow.up",
+                    label: "Ekspor",
+                    highlight: false
+                ) {
+                    showExportDialog = true
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(AMMTheme.surface(isDark: isDark).opacity(0.96))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(AMMTheme.outline(isDark: isDark).opacity(0.45), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.25), radius: 8, x: 0, y: 3)
+            )
+        }
+    }
+
+    private func bottomPillButton(icon: String, label: String, highlight: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundColor(highlight ? .white : AMMTheme.onSurface(isDark: isDark))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(highlight ? AMMTheme.fabPrimary(isDark: isDark) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var activeToolPanel: some View {
+        HStack(spacing: 10) {
+            switch viewModel.toolMode {
+            case .dropPinCrosshair:
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Arahkan Crosshair ke Lokasi")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                    Text("Geser peta lalu tekan Pasang Titik")
+                        .font(.caption2)
+                        .foregroundColor(.white.opacity(0.8))
+                }
+                Spacer()
+                Button("Pasang Titik") {
+                    viewModel.beginNewPlacemark(at: viewModel.crosshairGeo, pagePoint: latestCrosshairPagePoint)
+                }
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(AMMTheme.amberAccent)
+                .foregroundColor(.white)
+                .clipShape(Capsule())
+
+                Button {
+                    viewModel.toolMode = .normal
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundColor(.white.opacity(0.85))
+                }
+
+            case .measureDistance:
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ukur Jarak: \(GeoMath.formatDistance(viewModel.totalMeasureDistanceMeters))")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                    Text("\(viewModel.measurePoints.count) titik • Ketuk peta untuk menambah")
+                        .font(.caption2)
+                        .foregroundColor(.white.opacity(0.8))
+                }
+                Spacer()
+                if !viewModel.measurePoints.isEmpty {
+                    Button {
+                        _ = viewModel.measurePoints.popLast()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward.circle.fill")
+                            .font(.title3)
+                            .foregroundColor(.white)
+                    }
+                }
+                Button("Selesai") {
+                    viewModel.toolMode = .normal
+                    viewModel.measurePoints = []
+                }
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.2))
+                .foregroundColor(.white)
+                .clipShape(Capsule())
+
+            case .calibratePoint1, .calibratePoint2:
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(viewModel.toolMode == .calibratePoint1 ? "Kalibrasi Titik #1" : "Kalibrasi Titik #2")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                    Text("Ketuk titik referensi yang diketahui koordinatnya pada peta")
+                        .font(.caption2)
+                        .foregroundColor(.white.opacity(0.85))
+                }
+                Spacer()
+                Button("Batal") {
+                    viewModel.cancelCalibration()
+                }
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.red.opacity(0.75))
+                .foregroundColor(.white)
+                .clipShape(Capsule())
+
+            case .normal:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(AMMTheme.headerBackground(isDark: isDark).opacity(0.95))
+        )
+    }
+}
+
+// MARK: - 4-Destination Export Sheet (Files, AirDrop, WhatsApp, Other Platforms)
+
+private struct ExportOptionsSheet: View {
+    let pointCount: Int
+    let isDark: Bool
+    let onExport: (Bool, ExportDestination) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var exportAsKmz = true
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("\(pointCount) titik aktif siap diekspor beserta atribut lapangan dan simbol Avenza.")
+                    .font(.footnote)
+                    .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
+
+                Picker("Format", selection: $exportAsKmz) {
+                    Text("KMZ (Foto + Avenza)").tag(true)
+                    Text("KML (Vektor)").tag(false)
+                }
+                .pickerStyle(.segmented)
+
+                VStack(spacing: 10) {
+                    exportActionRow(
+                        icon: "folder.fill.badge.plus",
+                        title: "Simpan ke Perangkat (Files)",
+                        subtitle: "Simpan langsung ke penyimpanan iPhone / iCloud",
+                        highlight: true
+                    ) {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            onExport(exportAsKmz, .saveToDevice)
+                        }
+                    }
+
+                    exportActionRow(
+                        icon: "airplayaudio",
+                        title: "Bagikan melalui AirDrop",
+                        subtitle: "Kirim cepat ke iPhone, iPad, atau Mac terdekat",
+                        highlight: false
+                    ) {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            onExport(exportAsKmz, .airDrop)
+                        }
+                    }
+
+                    exportActionRow(
+                        icon: "paperplane.fill",
+                        title: "Bagikan melalui WhatsApp",
+                        subtitle: "Kirim file langsung ke chat atau grup WhatsApp",
+                        highlight: false
+                    ) {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            onExport(exportAsKmz, .whatsApp)
+                        }
+                    }
+
+                    exportActionRow(
+                        icon: "square.and.arrow.up",
+                        title: "Bagikan ke Platform Lainnya",
+                        subtitle: "Avenza Maps, Telegram, Email, Google Drive, dll.",
+                        highlight: false
+                    ) {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            onExport(exportAsKmz, .otherPlatforms)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(18)
+            .navigationTitle("Ekspor Data Peta")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Tutup") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func exportActionRow(
+        icon: String,
+        title: String,
+        subtitle: String,
+        highlight: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(highlight ? .white : AMMTheme.accent(isDark: isDark))
+                    .frame(width: 38, height: 38)
+                    .background(highlight ? AMMTheme.fabPrimary(isDark: isDark) : AMMTheme.surfaceVariant(isDark: isDark))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(AMMTheme.onSurface(isDark: isDark))
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(AMMTheme.surface(isDark: isDark))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(AMMTheme.outline(isDark: isDark).opacity(0.5), lineWidth: 1)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}

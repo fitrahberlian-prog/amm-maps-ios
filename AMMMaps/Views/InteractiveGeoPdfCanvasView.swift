@@ -1,0 +1,638 @@
+import SwiftUI
+import UIKit
+
+struct HighResPdfTile {
+    let image: UIImage
+    let normRect: CGRect
+}
+
+/// Interactive GeoPDF map canvas with sharp vector re-rendering up to 25x zoom,
+/// KML/KMZ/DXF vector layers, 42 Avenza PNG symbols, GPS indicator, Stakeout reticle,
+/// distance measurement ruler, and Night Mode anti-glare filter.
+struct InteractiveGeoPdfCanvasView: View {
+    let map: PdfMapRecord
+    let placemarks: [UserPlacemark]
+    let kmlLayers: [KmlLayerRecord]
+    let gpsState: GpsLocationState
+    let toolMode: MapToolMode
+    let measurePoints: [GeoPoint]
+    let selectedPlacemarkId: String?
+    let stakeoutTarget: StakeoutTarget?
+    let cameraJump: CameraJumpRequest?
+    let zoomCommand: MapZoomCommand?
+    let isDark: Bool
+
+    let onCrosshairChanged: (GeoPoint?, PagePoint) -> Void
+    let onPlacemarkTapped: (UserPlacemark) -> Void
+    let onKmlFeatureTapped: (KmlFeature) -> Void
+    let onLongPressPoint: (GeoPoint?, PagePoint) -> Void
+    let onMeasureTap: (GeoPoint) -> Void
+    let onCalibrateTap: (PagePoint) -> Void
+
+    @State private var baseImage: UIImage? = nil
+    @State private var highResTile: HighResPdfTile? = nil
+    @State private var tileRenderTask: Task<Void, Never>? = nil
+
+    @State private var scale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var dragStartOffset: CGSize? = nil
+    @State private var pinchStartScale: CGFloat? = nil
+    @State private var pinchStartOffset: CGSize? = nil
+    @State private var canvasSize: CGSize = .zero
+
+    private let minScale: CGFloat = 0.8
+    private let maxScale: CGFloat = 25.0
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                AMMTheme.mapCanvas(isDark: isDark)
+
+                Canvas { context, size in
+                    drawMap(context: &context, size: size)
+                }
+                .contentShape(Rectangle())
+                .gesture(dragGesture)
+                .simultaneousGesture(magnificationGesture)
+                .simultaneousGesture(doubleTapGesture)
+                .simultaneousGesture(singleTapGesture)
+                .simultaneousGesture(longPressGesture)
+
+                if baseImage == nil {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                            .tint(.white)
+                        Text("Merender GeoPDF...")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.85))
+                    }
+                }
+            }
+            .onAppear {
+                canvasSize = geo.size
+                loadBasePdf()
+            }
+            .onChange(of: geo.size) { newSize in
+                canvasSize = newSize
+                emitCrosshair(size: newSize)
+            }
+            .onChange(of: map.id) { _ in
+                scale = 1.0
+                offset = .zero
+                highResTile = nil
+                loadBasePdf()
+            }
+            .onChange(of: cameraJump) { req in
+                guard let req, canvasSize.width > 10 else { return }
+                jumpTo(pagePoint: req.targetPagePoint, targetZoom: req.targetZoom)
+            }
+            .onChange(of: zoomCommand) { cmd in
+                guard let cmd, canvasSize.width > 10 else { return }
+                applyZoomCommand(cmd)
+            }
+        }
+    }
+
+    // MARK: - Coordinate Mapping (Page <-> Screen)
+
+    private func baseFittedRect(in size: CGSize) -> CGRect {
+        let aspect: CGFloat
+        if let img = baseImage, img.size.height > 0 {
+            aspect = img.size.width / img.size.height
+        } else {
+            let pw = max(CGFloat(map.transform.pageWidthPt), 1)
+            let ph = max(CGFloat(map.transform.pageHeightPt), 1)
+            aspect = pw / ph
+        }
+        guard size.width > 0, size.height > 0 else { return .zero }
+        let viewAspect = size.width / size.height
+        let w: CGFloat
+        let h: CGFloat
+        if aspect > viewAspect {
+            w = size.width
+            h = size.width / aspect
+        } else {
+            h = size.height
+            w = size.height * aspect
+        }
+        return CGRect(x: (size.width - w) / 2.0, y: (size.height - h) / 2.0, width: w, height: h)
+    }
+
+    private func pageToScreen(_ p: PagePoint, size: CGSize) -> CGPoint {
+        let rect = baseFittedRect(in: size)
+        let bx = rect.minX + CGFloat(p.x) * rect.width
+        let by = rect.minY + CGFloat(p.y) * rect.height
+        let cx = size.width / 2.0
+        let cy = size.height / 2.0
+        return CGPoint(
+            x: cx + (bx - cx) * scale + offset.width,
+            y: cy + (by - cy) * scale + offset.height
+        )
+    }
+
+    private func screenToPage(_ pt: CGPoint, size: CGSize) -> PagePoint {
+        let rect = baseFittedRect(in: size)
+        guard rect.width > 0, rect.height > 0 else { return PagePoint(x: 0.5, y: 0.5) }
+        let cx = size.width / 2.0
+        let cy = size.height / 2.0
+        let bx = cx + (pt.x - cx - offset.width) / scale
+        let by = cy + (pt.y - cy - offset.height) / scale
+        return PagePoint(
+            x: Double((bx - rect.minX) / rect.width),
+            y: Double((by - rect.minY) / rect.height)
+        )
+    }
+
+    private func geoToScreen(_ g: GeoPoint, size: CGSize) -> CGPoint? {
+        guard let p = map.transform.geoToPage(lat: g.latitude, lon: g.longitude) else { return nil }
+        return pageToScreen(p, size: size)
+    }
+
+    // MARK: - Canvas Rendering
+
+    private func drawMap(context: inout GraphicsContext, size: CGSize) {
+        let topLeft = pageToScreen(PagePoint(x: 0, y: 0), size: size)
+        let botRight = pageToScreen(PagePoint(x: 1, y: 1), size: size)
+        let pageDrawRect = CGRect(
+            x: topLeft.x,
+            y: topLeft.y,
+            width: botRight.x - topLeft.x,
+            height: botRight.y - topLeft.y
+        )
+
+        if let img = baseImage {
+            context.draw(Image(uiImage: img), in: pageDrawRect)
+        }
+
+        if let tile = highResTile, scale > 1.65 {
+            let tTL = pageToScreen(PagePoint(x: tile.normRect.minX, y: tile.normRect.minY), size: size)
+            let tBR = pageToScreen(PagePoint(x: tile.normRect.maxX, y: tile.normRect.maxY), size: size)
+            let tileRect = CGRect(x: tTL.x, y: tTL.y, width: tBR.x - tTL.x, height: tBR.y - tTL.y)
+            context.draw(Image(uiImage: tile.image), in: tileRect)
+        }
+
+        // Night mode anti-glare dimming veil over bright PDF paper
+        if isDark {
+            context.fill(Path(pageDrawRect), with: .color(Color.black.opacity(0.28)))
+        }
+
+        // KML / KMZ / DXF vector layers
+        if map.transform.isGeoreferenced {
+            drawVectorLayers(context: &context, size: size)
+        }
+
+        // Measure polyline
+        if measurePoints.count >= 1 && map.transform.isGeoreferenced {
+            drawMeasureOverlay(context: &context, size: size)
+        }
+
+        // Stakeout line & pulsing target reticle
+        if let target = stakeoutTarget, map.transform.isGeoreferenced {
+            drawStakeoutOverlay(context: &context, size: size, target: target)
+        }
+
+        // User placemarks (with 42 Avenza PNG icons)
+        drawPlacemarks(context: &context, size: size)
+
+        // Live GPS dot + accuracy halo
+        if let gpsGeo = gpsState.geoPoint, let gpsPt = geoToScreen(gpsGeo, size: size) {
+            drawGpsIndicator(context: &context, at: gpsPt, size: size)
+        }
+
+        // Center Crosshair when in Drop-Pin, Measure, or Calibration mode
+        if toolMode != .normal {
+            drawCrosshair(context: &context, size: size)
+        }
+    }
+
+    private func drawVectorLayers(context: inout GraphicsContext, size: CGSize) {
+        for layer in kmlLayers where layer.isVisible {
+            guard let features = layer.document?.features else { continue }
+            for feat in features {
+                for geom in feat.geometries {
+                    switch geom {
+                    case .polygon(let outer, let inners):
+                        var path = Path()
+                        let outerPts = outer.compactMap { geoToScreen($0, size: size) }
+                        if outerPts.count >= 3 {
+                            path.move(to: outerPts[0])
+                            for p in outerPts.dropFirst() { path.addLine(to: p) }
+                            path.closeSubpath()
+                        }
+                        for ring in inners {
+                            let pts = ring.compactMap { geoToScreen($0, size: size) }
+                            if pts.count >= 3 {
+                                path.move(to: pts[0])
+                                for p in pts.dropFirst() { path.addLine(to: p) }
+                                path.closeSubpath()
+                            }
+                        }
+                        if feat.style.polyFill {
+                            context.fill(path, with: .color(Color(argb: feat.style.polyColorArgb)), style: FillStyle(eoFill: true))
+                        }
+                        if feat.style.polyOutline {
+                            context.stroke(path, with: .color(Color(argb: feat.style.lineColorArgb)), lineWidth: max(1.2, min(feat.style.lineWidth, 6.0)))
+                        }
+                    case .lineString(let coords):
+                        let pts = coords.compactMap { geoToScreen($0, size: size) }
+                        if pts.count >= 2 {
+                            var path = Path()
+                            path.move(to: pts[0])
+                            for p in pts.dropFirst() { path.addLine(to: p) }
+                            context.stroke(path, with: .color(Color(argb: feat.style.lineColorArgb)), lineWidth: max(1.5, min(feat.style.lineWidth, 6.0)))
+                        }
+                    case .point(let pt):
+                        if let sp = geoToScreen(pt, size: size) {
+                            let r: CGFloat = 4.5
+                            let circle = Path(ellipseIn: CGRect(x: sp.x - r, y: sp.y - r, width: r * 2, height: r * 2))
+                            context.fill(circle, with: .color(Color(argb: feat.style.iconColorArgb)))
+                            context.stroke(circle, with: .color(.white), lineWidth: 1.2)
+                            if !feat.name.isEmpty {
+                                let label = Text(feat.name).font(.system(size: 10, weight: .semibold)).foregroundColor(isDark ? .white : Color(hex: 0x0F172A))
+                                context.draw(label, at: CGPoint(x: sp.x, y: sp.y - 11), anchor: .bottom)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func drawPlacemarks(context: inout GraphicsContext, size: CGSize) {
+        let hiddenLayerIds = Set(kmlLayers.filter { !$0.isVisible }.map { $0.id })
+
+        for pm in placemarks {
+            if let srcId = pm.sourceLayerId, hiddenLayerIds.contains(srcId) { continue }
+            let screenPt: CGPoint?
+            if map.transform.isGeoreferenced,
+               let sp = geoToScreen(GeoPoint(latitude: pm.latitude, longitude: pm.longitude), size: size) {
+                screenPt = sp
+            } else if let px = pm.pageX, let py = pm.pageY {
+                screenPt = pageToScreen(PagePoint(x: px, y: py), size: size)
+            } else {
+                screenPt = nil
+            }
+            guard let sp = screenPt else { continue }
+            guard sp.x >= -60, sp.x <= size.width + 60, sp.y >= -60, sp.y <= size.height + 60 else { continue }
+
+            let isSelected = (pm.id == selectedPlacemarkId)
+            let sym = AvenzaSymbolCatalog.byId(pm.symbolId)
+            let iconSize: CGFloat = isSelected ? 40 : 32
+
+            if isSelected {
+                let halo = Path(ellipseIn: CGRect(x: sp.x - 16, y: sp.y - 16, width: 32, height: 32))
+                context.fill(halo, with: .color(AMMTheme.amberAccent.opacity(0.32)))
+                context.stroke(halo, with: .color(AMMTheme.amberAccent), lineWidth: 2)
+            }
+
+            if let uiImg = AvenzaIconCache.shared.image(for: sym.id) {
+                let drawRect: CGRect
+                switch sym.anchor {
+                case .bottomCenter:
+                    drawRect = CGRect(x: sp.x - iconSize / 2, y: sp.y - iconSize, width: iconSize, height: iconSize)
+                case .center:
+                    drawRect = CGRect(x: sp.x - iconSize / 2, y: sp.y - iconSize / 2, width: iconSize, height: iconSize)
+                }
+                context.draw(Image(uiImage: uiImg), in: drawRect)
+            } else {
+                let r: CGFloat = isSelected ? 10 : 8
+                let circle = Path(ellipseIn: CGRect(x: sp.x - r, y: sp.y - r, width: r * 2, height: r * 2))
+                context.fill(circle, with: .color(Color(hexString: pm.colorHex)))
+                context.stroke(circle, with: .color(.white), lineWidth: 2)
+            }
+
+            // Crisp pill label under/above pin
+            if !pm.title.isEmpty {
+                let labelY = (sym.anchor == .bottomCenter) ? (sp.y + 8) : (sp.y + iconSize / 2 + 8)
+                let labelText = Text(pm.title)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.white)
+                let resolved = context.resolve(labelText)
+                let tSize = resolved.measure(in: CGSize(width: 150, height: 22))
+                let pillRect = CGRect(
+                    x: sp.x - tSize.width / 2 - 5,
+                    y: labelY - tSize.height / 2 - 2,
+                    width: tSize.width + 10,
+                    height: tSize.height + 4
+                )
+                context.fill(
+                    Path(roundedRect: pillRect, cornerRadius: 5),
+                    with: .color(Color.black.opacity(isSelected ? 0.85 : 0.68))
+                )
+                context.draw(resolved, at: CGPoint(x: sp.x, y: labelY), anchor: .center)
+            }
+        }
+    }
+
+    private func drawGpsIndicator(context: inout GraphicsContext, at pt: CGPoint, size: CGSize) {
+        if let acc = gpsState.accuracyMeters, let mPerNorm = map.transform.metersPerNormX(), mPerNorm > 0 {
+            let normRadius = acc / mPerNorm
+            let rect = baseFittedRect(in: size)
+            let pxRadius = min(max(CGFloat(normRadius) * rect.width * scale, 14), 160)
+            let accPath = Path(ellipseIn: CGRect(x: pt.x - pxRadius, y: pt.y - pxRadius, width: pxRadius * 2, height: pxRadius * 2))
+            context.fill(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.18)))
+            context.stroke(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.55)), lineWidth: 1.2)
+        }
+        let outer = Path(ellipseIn: CGRect(x: pt.x - 10, y: pt.y - 10, width: 20, height: 20))
+        context.fill(outer, with: .color(.white))
+        let inner = Path(ellipseIn: CGRect(x: pt.x - 7, y: pt.y - 7, width: 14, height: 14))
+        context.fill(inner, with: .color(Color(hex: 0x2563EB)))
+    }
+
+    private func drawStakeoutOverlay(context: inout GraphicsContext, size: CGSize, target: StakeoutTarget) {
+        guard let targetPt = geoToScreen(target.geoPoint, size: size) else { return }
+        let originGeo = gpsState.geoPoint ?? map.transform.pageToGeo(
+            x: screenToPage(CGPoint(x: size.width / 2, y: size.height / 2), size: size).x,
+            y: screenToPage(CGPoint(x: size.width / 2, y: size.height / 2), size: size).y
+        )
+        if let orig = originGeo, let origPt = geoToScreen(orig, size: size) {
+            var line = Path()
+            line.move(to: origPt)
+            line.addLine(to: targetPt)
+            context.stroke(
+                line,
+                with: .color(AMMTheme.stakeoutOrange),
+                style: StrokeStyle(lineWidth: 2.5, dash: [8, 6])
+            )
+        }
+
+        // Target concentric reticle
+        for r in [18.0, 10.0] {
+            let c = Path(ellipseIn: CGRect(x: targetPt.x - r, y: targetPt.y - r, width: r * 2, height: r * 2))
+            context.stroke(c, with: .color(AMMTheme.stakeoutOrange), lineWidth: r == 18 ? 2.5 : 1.6)
+        }
+        var cross = Path()
+        cross.move(to: CGPoint(x: targetPt.x - 24, y: targetPt.y))
+        cross.addLine(to: CGPoint(x: targetPt.x + 24, y: targetPt.y))
+        cross.move(to: CGPoint(x: targetPt.x, y: targetPt.y - 24))
+        cross.addLine(to: CGPoint(x: targetPt.x, y: targetPt.y + 24))
+        context.stroke(cross, with: .color(AMMTheme.stakeoutOrange), lineWidth: 2)
+
+        let dot = Path(ellipseIn: CGRect(x: targetPt.x - 3.5, y: targetPt.y - 3.5, width: 7, height: 7))
+        context.fill(dot, with: .color(.white))
+    }
+
+    private func drawMeasureOverlay(context: inout GraphicsContext, size: CGSize) {
+        let pts = measurePoints.compactMap { geoToScreen($0, size: size) }
+        guard !pts.isEmpty else { return }
+        if pts.count >= 2 {
+            var path = Path()
+            path.move(to: pts[0])
+            for p in pts.dropFirst() { path.addLine(to: p) }
+            context.stroke(path, with: .color(AMMTheme.amberAccent), style: StrokeStyle(lineWidth: 3, dash: [7, 5]))
+        }
+        for p in pts {
+            let dot = Path(ellipseIn: CGRect(x: p.x - 5.5, y: p.y - 5.5, width: 11, height: 11))
+            context.fill(dot, with: .color(AMMTheme.amberAccent))
+            context.stroke(dot, with: .color(.white), lineWidth: 2)
+        }
+    }
+
+    private func drawCrosshair(context: inout GraphicsContext, size: CGSize) {
+        let cx = size.width / 2.0
+        let cy = size.height / 2.0
+        let col: Color = (toolMode == .calibratePoint1 || toolMode == .calibratePoint2) ? Color(hex: 0x38BDF8) : AMMTheme.amberAccent
+        var p = Path()
+        p.move(to: CGPoint(x: cx - 22, y: cy))
+        p.addLine(to: CGPoint(x: cx + 22, y: cy))
+        p.move(to: CGPoint(x: cx, y: cy - 22))
+        p.addLine(to: CGPoint(x: cx, y: cy + 22))
+        context.stroke(p, with: .color(col), lineWidth: 2.2)
+        let ring = Path(ellipseIn: CGRect(x: cx - 10, y: cy - 10, width: 20, height: 20))
+        context.stroke(ring, with: .color(col), lineWidth: 2)
+    }
+
+    // MARK: - Gestures
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                if dragStartOffset == nil { dragStartOffset = offset }
+                let base = dragStartOffset ?? .zero
+                offset = CGSize(
+                    width: base.width + value.translation.width,
+                    height: base.height + value.translation.height
+                )
+                emitCrosshair(size: canvasSize)
+            }
+            .onEnded { _ in
+                dragStartOffset = nil
+                scheduleHighResTileRender()
+            }
+    }
+
+    private var magnificationGesture: some Gesture {
+        MagnificationGesture()
+            .onChanged { mag in
+                if pinchStartScale == nil {
+                    pinchStartScale = scale
+                    pinchStartOffset = offset
+                }
+                let startS = pinchStartScale ?? 1.0
+                let startO = pinchStartOffset ?? .zero
+                let newS = min(max(startS * mag, minScale), maxScale)
+                let ratio = newS / max(startS, 0.001)
+                scale = newS
+                offset = CGSize(width: startO.width * ratio, height: startO.height * ratio)
+                emitCrosshair(size: canvasSize)
+            }
+            .onEnded { _ in
+                pinchStartScale = nil
+                pinchStartOffset = nil
+                scheduleHighResTileRender()
+            }
+    }
+
+    private var doubleTapGesture: some Gesture {
+        SpatialTapGesture(count: 2)
+            .onEnded { value in
+                let nextScale = min(scale * 2.0, maxScale)
+                zoomAround(point: value.location, toScale: nextScale)
+            }
+    }
+
+    private var singleTapGesture: some Gesture {
+        SpatialTapGesture(count: 1)
+            .onEnded { value in
+                handleTap(at: value.location)
+            }
+    }
+
+    private var longPressGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.5)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onEnded { value in
+                if case .second(true, let drag) = value {
+                    let loc = drag?.location ?? CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+                    let pp = screenToPage(loc, size: canvasSize)
+                    let gp = map.transform.pageToGeo(x: pp.x, y: pp.y)
+                    onLongPressPoint(gp, pp)
+                }
+            }
+    }
+
+    private func handleTap(at loc: CGPoint) {
+        let pp = screenToPage(loc, size: canvasSize)
+        switch toolMode {
+        case .calibratePoint1, .calibratePoint2:
+            onCalibrateTap(pp)
+            return
+        case .measureDistance:
+            if let g = map.transform.pageToGeo(x: pp.x, y: pp.y) {
+                onMeasureTap(g)
+            }
+            return
+        case .dropPinCrosshair:
+            return
+        case .normal:
+            break
+        }
+
+        // Hit-test placemarks (32pt radius)
+        let hiddenLayerIds = Set(kmlLayers.filter { !$0.isVisible }.map { $0.id })
+        var bestPm: UserPlacemark?
+        var bestDist: CGFloat = 34.0
+        for pm in placemarks {
+            if let src = pm.sourceLayerId, hiddenLayerIds.contains(src) { continue }
+            let sp: CGPoint?
+            if map.transform.isGeoreferenced {
+                sp = geoToScreen(GeoPoint(latitude: pm.latitude, longitude: pm.longitude), size: canvasSize)
+            } else if let px = pm.pageX, let py = pm.pageY {
+                sp = pageToScreen(PagePoint(x: px, y: py), size: canvasSize)
+            } else {
+                sp = nil
+            }
+            if let sp {
+                let d = hypot(sp.x - loc.x, sp.y - loc.y)
+                if d < bestDist {
+                    bestDist = d
+                    bestPm = pm
+                }
+            }
+        }
+        if let hit = bestPm {
+            onPlacemarkTapped(hit)
+            return
+        }
+
+        // Hit-test KML/DXF point/line features
+        if map.transform.isGeoreferenced {
+            for layer in kmlLayers where layer.isVisible {
+                for feat in layer.document?.features ?? [] {
+                    if let g = feat.primaryGeoPoint(), let sp = geoToScreen(g, size: canvasSize) {
+                        if hypot(sp.x - loc.x, sp.y - loc.y) < 28.0 {
+                            onKmlFeatureTapped(feat)
+                            return
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Camera & Sharp Vector Tile Rendering
+
+    private func zoomAround(point: CGPoint, toScale newScale: CGFloat) {
+        let clamped = min(max(newScale, minScale), maxScale)
+        let ratio = clamped / max(scale, 0.001)
+        let cx = canvasSize.width / 2.0
+        let cy = canvasSize.height / 2.0
+        let dx = point.x - cx
+        let dy = point.y - cy
+        withAnimation(.easeOut(duration: 0.2)) {
+            scale = clamped
+            offset = CGSize(
+                width: dx - (dx - offset.width) * ratio,
+                height: dy - (dy - offset.height) * ratio
+            )
+        }
+        emitCrosshair(size: canvasSize)
+        scheduleHighResTileRender()
+    }
+
+    private func applyZoomCommand(_ cmd: MapZoomCommand) {
+        let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+        switch cmd.action {
+        case .zoomIn:
+            zoomAround(point: center, toScale: scale * 1.55)
+        case .zoomOut:
+            zoomAround(point: center, toScale: scale / 1.55)
+        case .reset:
+            withAnimation(.easeOut(duration: 0.25)) {
+                scale = 1.0
+                offset = .zero
+            }
+            highResTile = nil
+            emitCrosshair(size: canvasSize)
+        }
+    }
+
+    private func jumpTo(pagePoint: PagePoint, targetZoom: CGFloat?) {
+        let desired = targetZoom.map { max(scale, $0) } ?? scale
+        let newScale = min(max(desired, minScale), maxScale)
+        let rect = baseFittedRect(in: canvasSize)
+        let bx = rect.minX + CGFloat(pagePoint.x) * rect.width
+        let by = rect.minY + CGFloat(pagePoint.y) * rect.height
+        let cx = canvasSize.width / 2.0
+        let cy = canvasSize.height / 2.0
+        withAnimation(.easeInOut(duration: 0.3)) {
+            scale = newScale
+            offset = CGSize(width: -(bx - cx) * newScale, height: -(by - cy) * newScale)
+        }
+        emitCrosshair(size: canvasSize)
+        scheduleHighResTileRender()
+    }
+
+    private func emitCrosshair(size: CGSize) {
+        guard size.width > 10, size.height > 10 else { return }
+        let pp = screenToPage(CGPoint(x: size.width / 2, y: size.height / 2), size: size)
+        let gp = map.transform.pageToGeo(x: pp.x, y: pp.y)
+        onCrosshairChanged(gp, pp)
+    }
+
+    private func loadBasePdf() {
+        let path = map.filePath
+        Task.detached(priority: .userInitiated) {
+            let img = MapRepository.renderPdfBaseImage(pdfPath: path, maxDimension: 2048)
+            await MainActor.run {
+                baseImage = img
+                emitCrosshair(size: canvasSize)
+            }
+        }
+    }
+
+    private func scheduleHighResTileRender() {
+        tileRenderTask?.cancel()
+        guard scale > 1.75, canvasSize.width > 10, canvasSize.height > 10 else {
+            if scale <= 1.65 { highResTile = nil }
+            return
+        }
+        let path = map.filePath
+        let tl = screenToPage(CGPoint(x: 0, y: 0), size: canvasSize)
+        let br = screenToPage(CGPoint(x: canvasSize.width, y: canvasSize.height), size: canvasSize)
+
+        let minX = max(0.0, min(tl.x, br.x) - 0.02)
+        let minY = max(0.0, min(tl.y, br.y) - 0.02)
+        let maxX = min(1.0, max(tl.x, br.x) + 0.02)
+        let maxY = min(1.0, max(tl.y, br.y) + 0.02)
+        guard maxX - minX > 0.002, maxY - minY > 0.002 else { return }
+
+        let cropRect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        let screenScale = UIScreen.main.scale
+        let pixelSize = CGSize(
+            width: min(canvasSize.width * screenScale * 1.15, 2048),
+            height: min(canvasSize.height * screenScale * 1.15, 2048)
+        )
+
+        tileRenderTask = Task.detached(priority: .userInitiated) {
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled else { return }
+            if let tileImg = MapRepository.renderPdfViewportTile(pdfPath: path, cropNormRect: cropRect, outputPixelSize: pixelSize) {
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    highResTile = HighResPdfTile(image: tileImg, normRect: cropRect)
+                }
+            }
+        }
+    }
+}

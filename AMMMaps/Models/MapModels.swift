@@ -1,0 +1,193 @@
+import CoreGraphics
+import Foundation
+
+enum MapToolMode: Equatable {
+    case normal
+    case dropPinCrosshair
+    case measureDistance
+    case calibratePoint1
+    case calibratePoint2
+}
+
+enum AppThemeMode: String, CaseIterable, Codable {
+    case system = "SYSTEM"
+    case light = "LIGHT"
+    case dark = "DARK"
+
+    var label: String {
+        switch self {
+        case .system: return "Otomatis (Sistem)"
+        case .light: return "Mode Siang (Terang)"
+        case .dark: return "Mode Malam (Gelap)"
+        }
+    }
+}
+
+enum OsmBasemapStyle: String, CaseIterable, Codable {
+    case osmStandard = "OSM_STANDARD"
+    case openTopo = "OPEN_TOPO"
+    case esriSatellite = "ESRI_SATELLITE"
+
+    var label: String {
+        switch self {
+        case .osmStandard: return "OSM Standar"
+        case .openTopo: return "OpenTopoMap"
+        case .esriSatellite: return "Satelit Esri"
+        }
+    }
+
+    var maxZoom: Int {
+        switch self {
+        case .osmStandard: return 19
+        case .openTopo: return 17
+        case .esriSatellite: return 18
+        }
+    }
+
+    func tileURL(z: Int, x: Int, y: Int) -> URL? {
+        switch self {
+        case .osmStandard:
+            return URL(string: "https://tile.openstreetmap.org/\(z)/\(x)/\(y).png")
+        case .openTopo:
+            let sub = ["a", "b", "c"][abs(x + y) % 3]
+            return URL(string: "https://\(sub).tile.opentopomap.org/\(z)/\(x)/\(y).png")
+        case .esriSatellite:
+            return URL(string: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/\(z)/\(y)/\(x)")
+        }
+    }
+
+    var next: OsmBasemapStyle {
+        let all = Self.allCases
+        let idx = all.firstIndex(of: self) ?? 0
+        return all[(idx + 1) % all.count]
+    }
+}
+
+struct PdfMapRecord: Identifiable, Codable, Equatable {
+    var id: String
+    var name: String
+    var filePath: String
+    var thumbnailPath: String?
+    var transform: GeoPdfTransform
+    var pageCount: Int
+    var createdAt: Double
+    var lastOpenedAt: Double
+    var placemarkCount: Int = 0
+    var layerCount: Int = 0
+
+    var isOsmMap: Bool { filePath.hasPrefix("osm://") }
+}
+
+struct UserPlacemark: Identifiable, Codable, Equatable {
+    var id: String
+    var mapId: String
+    var title: String
+    var description: String
+    var category: String
+    var colorHex: String
+    var symbolId: String = AvenzaSymbolCatalog.defaultSymbol.id
+    var sourceLayerId: String? = nil
+    var folderPath: String = ""
+    var oreGrade: String = ""      // "", "SAP 1", "SAP 2", "SAP 3", "Low grade"
+    var miningMethod: String = ""  // "", "Selective", "Non Selective"
+    var assayValue: String = ""    // e.g. "1.85"
+    var attributes: [String: String] = [:]
+    var latitude: Double
+    var longitude: Double
+    var altitude: Double? = nil
+    var pageX: Double? = nil
+    var pageY: Double? = nil
+    var gpsAccuracyMeters: Double? = nil
+    var photoPath: String? = nil
+    var createdAt: Double
+    var updatedAt: Double
+
+    var isImportedFromKmz: Bool { sourceLayerId != nil }
+
+    func miningSummary() -> String {
+        var parts: [String] = []
+        if !oreGrade.trimmingCharacters(in: .whitespaces).isEmpty { parts.append("Grade: \(oreGrade)") }
+        if !miningMethod.trimmingCharacters(in: .whitespaces).isEmpty { parts.append("Metode: \(miningMethod)") }
+        if !assayValue.trimmingCharacters(in: .whitespaces).isEmpty { parts.append("Assay: \(assayValue)") }
+        return parts.joined(separator: " | ")
+    }
+}
+
+struct KmlLayerRecord: Identifiable, Codable, Equatable {
+    var id: String
+    var mapId: String
+    var name: String
+    var filePath: String
+    var isVisible: Bool
+    var featureCount: Int
+    var createdAt: Double
+    var document: KmlDocument? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, mapId, name, filePath, isVisible, featureCount, createdAt
+    }
+}
+
+struct PlacemarkDraft: Identifiable, Equatable {
+    var id: String { existingId ?? "draft_\(Int(createdAt))" }
+    var existingId: String? = nil
+    var title: String = ""
+    var description: String = ""
+    var category: String = "Titik Survei"
+    var colorHex: String = "#E53935"
+    var symbolId: String = "red_pin"
+    var sourceLayerId: String? = nil
+    var folderPath: String = ""
+    var oreGrade: String = ""
+    var miningMethod: String = ""
+    var assayValue: String = ""
+    var attributes: [String: String] = [:]
+    var latitude: Double = 0.0
+    var longitude: Double = 0.0
+    var altitude: Double? = nil
+    var pageX: Double? = nil
+    var pageY: Double? = nil
+    var gpsAccuracyMeters: Double? = nil
+    var photoPath: String? = nil
+    var createdAt: Double = Date().timeIntervalSince1970
+}
+
+struct PendingDxfImport: Identifiable, Equatable {
+    var id: String { layerId }
+    var layerId: String
+    var displayName: String
+    var stagedURL: URL
+}
+
+struct CalibrationDraft: Equatable {
+    var p1Page: PagePoint? = nil
+    var p1Geo: GeoPoint? = nil
+    var p2Page: PagePoint? = nil
+}
+
+struct CameraJumpRequest: Equatable {
+    var targetPagePoint: PagePoint
+    var targetZoom: CGFloat? = nil
+    var nonce: UUID = UUID()
+}
+
+struct OsmJumpRequest: Equatable {
+    var targetGeo: GeoPoint
+    var targetZoom: Double? = nil
+    var nonce: UUID = UUID()
+}
+
+enum PlacemarkPresets {
+    static let oreGrades = ["SAP 1", "SAP 2", "SAP 3", "Low grade"]
+    static let miningMethods = ["Selective", "Non Selective"]
+    static let categories = [
+        "Titik Survei",
+        "Test Pit / Dome",
+        "Patok / Batas",
+        "Temuan Lapangan",
+        "Bahaya / Alert",
+        "Parkir / Akses",
+        "Infrastruktur",
+        "Umum"
+    ]
+}

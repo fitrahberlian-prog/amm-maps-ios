@@ -1,0 +1,170 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+/// Native iPhone Camera or Photo Library picker using UIImagePickerController.
+struct ImagePickerSheet: UIViewControllerRepresentable {
+    let sourceType: UIImagePickerController.SourceType
+    let onPicked: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.delegate = context.coordinator
+        if UIImagePickerController.isSourceTypeAvailable(sourceType) {
+            picker.sourceType = sourceType
+        } else {
+            picker.sourceType = .photoLibrary
+        }
+        picker.allowsEditing = false
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let parent: ImagePickerSheet
+        init(parent: ImagePickerSheet) { self.parent = parent }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            if let img = info[.originalImage] as? UIImage {
+                parent.onPicked(img)
+            }
+            parent.dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.dismiss()
+        }
+    }
+}
+
+/// Document picker supporting GeoPDF (.pdf) or Vector files (.kmz, .kml, .dxf).
+struct DocumentFilePicker: UIViewControllerRepresentable {
+    enum Mode {
+        case geoPdf
+        case vectorLayer // KMZ, KML, DXF
+    }
+
+    let mode: Mode
+    let onPicked: (URL) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let types: [UTType]
+        switch mode {
+        case .geoPdf:
+            types = [.pdf]
+        case .vectorLayer:
+            var list: [UTType] = [.xml, .zip, .data, .item]
+            if let kmz = UTType(filenameExtension: "kmz") { list.insert(kmz, at: 0) }
+            if let kml = UTType(filenameExtension: "kml") { list.insert(kml, at: 0) }
+            if let dxf = UTType(filenameExtension: "dxf") { list.insert(dxf, at: 0) }
+            types = list
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = false
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: DocumentFilePicker
+        init(parent: DocumentFilePicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first {
+                parent.onPicked(url)
+            }
+            parent.dismiss()
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.dismiss()
+        }
+    }
+}
+
+/// Native iOS Files exporter ("Simpan ke Perangkat / Files") using UIDocumentPickerViewController.
+struct DocumentExportPicker: UIViewControllerRepresentable {
+    let url: URL
+    let onCompleted: (Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: DocumentExportPicker
+        init(parent: DocumentExportPicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            parent.onCompleted(true)
+            parent.dismiss()
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onCompleted(false)
+            parent.dismiss()
+        }
+    }
+}
+
+/// Native iOS Share Sheet (AirDrop, WhatsApp, Avenza Maps iOS, Files, Mail, Telegram, etc.).
+struct ShareActivitySheet: UIViewControllerRepresentable {
+    let items: [Any]
+    var excludedActivityTypes: [UIActivity.ActivityType]? = nil
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        vc.excludedActivityTypes = excludedActivityTypes
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+/// Displays an Avenza PNG symbol from the bundle with graceful vector fallback.
+struct AvenzaSymbolImageView: View {
+    let symbolId: String
+    let size: CGFloat
+
+    var body: some View {
+        let sym = AvenzaSymbolCatalog.byId(symbolId)
+        if let uiImg = AvenzaIconCache.shared.image(for: sym.id) {
+            Image(uiImage: uiImg)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: "mappin.circle.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundColor(Color(hexString: sym.fallbackColorHex))
+                .frame(width: size, height: size)
+        }
+    }
+}

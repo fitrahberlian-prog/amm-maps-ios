@@ -1,0 +1,31 @@
+name: AMMMaps
+options:
+  bundleIdPrefix: com.geofield
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+
+targets:
+  AMMMaps:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: AMMMaps
+        excludes:
+          - "App/Info.plist"
+          - "Resources/avenza_icons/**"
+      - path: AMMMaps/Resources/avenza_icons
+        type: folder
+    settings:
+      base:
+        PRODUCT_NAME: AMMMaps
+        PRODUCT_BUNDLE_IDENTIFIER: com.geofield.maps
+        MARKETING_VERSION: "3.0.0"
+        CURRENT_PROJECT_VERSION: "300"
+        INFOPLIST_FILE: AMMMaps/App/Info.plist
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: YES
+        CODE_SIGN_STYLE: Automatic

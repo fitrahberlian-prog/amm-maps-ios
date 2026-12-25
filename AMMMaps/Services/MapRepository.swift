@@ -1,0 +1,634 @@
+import CoreGraphics
+import Foundation
+import PDFKit
+import UIKit
+
+private struct StoreSnapshot: Codable {
+    var maps: [PdfMapRecord]
+    var placemarks: [UserPlacemark]
+    var layers: [KmlLayerRecord]
+}
+
+enum MapRepositoryError: LocalizedError {
+    case invalidFile
+    case pdfRenderFailed
+    case layerParseFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidFile: return "File tidak dapat dibaca atau format tidak didukung."
+        case .pdfRenderFailed: return "Gagal merender halaman PDF."
+        case .layerParseFailed(let msg): return msg
+        }
+    }
+}
+
+/// Local storage, file management, sharp vector GeoPDF rendering, and KML/KMZ/DXF persistence.
+final class MapRepository {
+    static let shared = MapRepository()
+
+    private let fm = FileManager.default
+    private let rootDir: URL
+    private let mapsDir: URL
+    private let thumbsDir: URL
+    private let layersDir: URL
+    private let photosDir: URL
+    private let exportsDir: URL
+    private let storeFile: URL
+    private let lock = NSLock()
+    private var snapshot: StoreSnapshot
+
+    private init() {
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? fm.temporaryDirectory
+        rootDir = docs.appendingPathComponent("AMMMapsData", isDirectory: true)
+        mapsDir = rootDir.appendingPathComponent("maps", isDirectory: true)
+        thumbsDir = rootDir.appendingPathComponent("thumbs", isDirectory: true)
+        layersDir = rootDir.appendingPathComponent("layers", isDirectory: true)
+        photosDir = rootDir.appendingPathComponent("photos", isDirectory: true)
+        exportsDir = rootDir.appendingPathComponent("exports", isDirectory: true)
+        storeFile = rootDir.appendingPathComponent("store.json")
+
+        for dir in [rootDir, mapsDir, thumbsDir, layersDir, photosDir, exportsDir] {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        if let data = try? Data(contentsOf: storeFile),
+           let decoded = try? JSONDecoder().decode(StoreSnapshot.self, from: data) {
+            snapshot = decoded
+        } else {
+            snapshot = StoreSnapshot(maps: [], placemarks: [], layers: [])
+        }
+    }
+
+    // MARK: - Persistence Helpers
+
+    private func saveLocked() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted]
+        if let data = try? encoder.encode(snapshot) {
+            try? data.write(to: storeFile, options: .atomic)
+        }
+    }
+
+    private func updateMapCountsLocked(mapId: String) {
+        guard let idx = snapshot.maps.firstIndex(where: { $0.id == mapId }) else { return }
+        snapshot.maps[idx].placemarkCount = snapshot.placemarks.filter { $0.mapId == mapId }.count
+        snapshot.maps[idx].layerCount = snapshot.layers.filter { $0.mapId == mapId }.count
+    }
+
+    // MARK: - Maps CRUD
+
+    func listMaps() -> [PdfMapRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return snapshot.maps
+            .map { map in
+                var m = map
+                m.placemarkCount = snapshot.placemarks.filter { $0.mapId == map.id }.count
+                m.layerCount = snapshot.layers.filter { $0.mapId == map.id }.count
+                return m
+            }
+            .sorted { $0.lastOpenedAt > $1.lastOpenedAt }
+    }
+
+    func markMapOpened(_ mapId: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let idx = snapshot.maps.firstIndex(where: { $0.id == mapId }) {
+            snapshot.maps[idx].lastOpenedAt = Date().timeIntervalSince1970
+            saveLocked()
+        }
+    }
+
+    func updateMapTransform(mapId: String, transform: GeoPdfTransform) -> PdfMapRecord? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let idx = snapshot.maps.firstIndex(where: { $0.id == mapId }) else { return nil }
+        snapshot.maps[idx].transform = transform
+        saveLocked()
+        return snapshot.maps[idx]
+    }
+
+    func deleteMap(_ map: PdfMapRecord) {
+        lock.lock()
+        defer { lock.unlock() }
+        if !map.isOsmMap {
+            try? fm.removeItem(atPath: map.filePath)
+        }
+        if let thumb = map.thumbnailPath {
+            try? fm.removeItem(atPath: thumb)
+        }
+        let mapLayers = snapshot.layers.filter { $0.mapId == map.id }
+        for layer in mapLayers {
+            try? fm.removeItem(atPath: layer.filePath)
+            try? fm.removeItem(atPath: layer.filePath + ".utm")
+        }
+        let mapPms = snapshot.placemarks.filter { $0.mapId == map.id }
+        for pm in mapPms {
+            if let p = pm.photoPath { try? fm.removeItem(atPath: p) }
+        }
+        snapshot.maps.removeAll { $0.id == map.id }
+        snapshot.layers.removeAll { $0.mapId == map.id }
+        snapshot.placemarks.removeAll { $0.mapId == map.id }
+        saveLocked()
+    }
+
+    func importGeoPdf(from sourceURL: URL) throws -> PdfMapRecord {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let id = UUID().uuidString
+        let rawName = sourceURL.deletingPathExtension().lastPathComponent
+        let cleanName = rawName.isEmpty ? "Peta GeoPDF" : rawName
+        let destURL = mapsDir.appendingPathComponent("\(id).pdf")
+
+        if fm.fileExists(atPath: destURL.path) {
+            try fm.removeItem(at: destURL)
+        }
+        try fm.copyItem(at: sourceURL, to: destURL)
+
+        let parsed = GeoPdfParser.parse(url: destURL)
+        let thumbURL = thumbsDir.appendingPathComponent("\(id).png")
+        let thumbPath: String?
+        if let thumbImg = Self.renderPdfBaseImage(pdfPath: destURL.path, maxDimension: 420),
+           let pngData = thumbImg.pngData() {
+            try? pngData.write(to: thumbURL, options: .atomic)
+            thumbPath = thumbURL.path
+        } else {
+            thumbPath = nil
+        }
+
+        let now = Date().timeIntervalSince1970
+        let record = PdfMapRecord(
+            id: id,
+            name: cleanName,
+            filePath: destURL.path,
+            thumbnailPath: thumbPath,
+            transform: parsed.transform,
+            pageCount: parsed.pageCount,
+            createdAt: now,
+            lastOpenedAt: now,
+            placemarkCount: 0,
+            layerCount: 0
+        )
+
+        lock.lock()
+        snapshot.maps.insert(record, at: 0)
+        saveLocked()
+        lock.unlock()
+        return record
+    }
+
+    func createOsmMap(name: String, centerLat: Double?, centerLon: Double?) -> PdfMapRecord {
+        let id = UUID().uuidString
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? "Peta OSM Indonesia" : trimmed
+        let lat = centerLat ?? -2.5489
+        let lon = centerLon ?? 118.0149
+        let delta = (centerLat != nil) ? 0.08 : 12.0
+
+        var transform = GeoPdfTransform.osmDefault()
+        transform.minLat = lat - delta
+        transform.maxLat = lat + delta
+        transform.minLon = lon - delta
+        transform.maxLon = lon + delta
+
+        let thumbURL = thumbsDir.appendingPathComponent("\(id).png")
+        let thumbPath: String?
+        if let thumbImg = Self.generateOsmThumbnailImage(),
+           let pngData = thumbImg.pngData() {
+            try? pngData.write(to: thumbURL, options: .atomic)
+            thumbPath = thumbURL.path
+        } else {
+            thumbPath = nil
+        }
+
+        let now = Date().timeIntervalSince1970
+        let record = PdfMapRecord(
+            id: id,
+            name: finalName,
+            filePath: "osm://\(id)",
+            thumbnailPath: thumbPath,
+            transform: transform,
+            pageCount: 1,
+            createdAt: now,
+            lastOpenedAt: now,
+            placemarkCount: 0,
+            layerCount: 0
+        )
+
+        lock.lock()
+        snapshot.maps.insert(record, at: 0)
+        saveLocked()
+        lock.unlock()
+        return record
+    }
+
+    // MARK: - Placemarks CRUD
+
+    func listPlacemarks(for mapId: String) -> [UserPlacemark] {
+        lock.lock()
+        defer { lock.unlock() }
+        return snapshot.placemarks
+            .filter { $0.mapId == mapId }
+            .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func upsertPlacemark(_ placemark: UserPlacemark) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let idx = snapshot.placemarks.firstIndex(where: { $0.id == placemark.id }) {
+            snapshot.placemarks[idx] = placemark
+        } else {
+            snapshot.placemarks.insert(placemark, at: 0)
+        }
+        updateMapCountsLocked(mapId: placemark.mapId)
+        saveLocked()
+    }
+
+    func deletePlacemark(_ placemark: UserPlacemark) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let p = placemark.photoPath {
+            try? fm.removeItem(atPath: p)
+        }
+        snapshot.placemarks.removeAll { $0.id == placemark.id }
+        updateMapCountsLocked(mapId: placemark.mapId)
+        saveLocked()
+    }
+
+    // MARK: - KML / KMZ / DXF Layers
+
+    func loadLayers(for mapId: String) -> [KmlLayerRecord] {
+        lock.lock()
+        let rawLayers = snapshot.layers.filter { $0.mapId == mapId }.sorted { $0.createdAt > $1.createdAt }
+        lock.unlock()
+
+        return rawLayers.map { layer in
+            var copy = layer
+            let url = URL(fileURLWithPath: layer.filePath)
+            let ext = url.pathExtension.lowercased()
+            if ext == "dxf" {
+                let utmSidecar = readDxfUtmSidecar(for: url) ?? IndonesiaUtmCatalog.auto
+                copy.document = try? DxfParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name)
+            } else {
+                let mediaDir = layersDir.appendingPathComponent("media_\(layer.id)", isDirectory: true)
+                copy.document = KmlParser.parseFile(at: url, extractMediaDir: mediaDir)
+            }
+            return copy
+        }
+    }
+
+    func stageFileForLayerImport(from sourceURL: URL) throws -> (layerId: String, displayName: String, stagedURL: URL) {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let layerId = UUID().uuidString
+        let ext = sourceURL.pathExtension.lowercased()
+        let safeExt = ["kml", "kmz", "dxf"].contains(ext) ? ext : "kml"
+        let displayName = sourceURL.deletingPathExtension().lastPathComponent
+        let destURL = layersDir.appendingPathComponent("\(layerId).\(safeExt)")
+        if fm.fileExists(atPath: destURL.path) {
+            try fm.removeItem(at: destURL)
+        }
+        try fm.copyItem(at: sourceURL, to: destURL)
+        return (layerId, displayName.isEmpty ? "Layer Vektor" : displayName, destURL)
+    }
+
+    func finalizeKmlOrKmzImport(
+        map: PdfMapRecord,
+        layerId: String,
+        displayName: String,
+        stagedURL: URL
+    ) -> (layer: KmlLayerRecord, importedPoints: Int, vectorFeatureCount: Int) {
+        let mediaDir = layersDir.appendingPathComponent("media_\(layerId)", isDirectory: true)
+        try? fm.createDirectory(at: mediaDir, withIntermediateDirectories: true)
+
+        let doc = KmlParser.parseFile(at: stagedURL, extractMediaDir: mediaDir)
+        let now = Date().timeIntervalSince1970
+
+        var importedPoints = 0
+        var remainingFeatures: [KmlFeature] = []
+
+        for feat in doc.features {
+            if feat.isPurePoint, case let .point(geo) = feat.geometries.first {
+                let sym = AvenzaSymbolCatalog.resolveFromIconHref(
+                    feat.style.iconHref,
+                    fallbackColorArgb: feat.style.iconColorArgb
+                )
+                let pagePt = map.isOsmMap ? nil : map.transform.geoToPage(lat: geo.latitude, lon: geo.longitude)
+
+                // Copy extracted KMZ photo into photos/ if present
+                var copiedPhotoPath: String?
+                if let rel = feat.photoRelativePath {
+                    let candidate = mediaDir.appendingPathComponent(rel)
+                    let fallbackCandidate = mediaDir.appendingPathComponent((rel as NSString).lastPathComponent)
+                    let actual = fm.fileExists(atPath: candidate.path) ? candidate : fallbackCandidate
+                    if fm.fileExists(atPath: actual.path) {
+                        let destPhoto = photosDir.appendingPathComponent("\(UUID().uuidString).jpg")
+                        try? fm.copyItem(at: actual, to: destPhoto)
+                        copiedPhotoPath = destPhoto.path
+                    }
+                }
+
+                let attrs = feat.attributes
+                let grade = attrs["Grade"] ?? attrs["grade"] ?? attrs["ORE_GRADE"] ?? ""
+                let method = attrs["Selektivitas"] ?? attrs["selektivitas"] ?? attrs["Metode"] ?? ""
+                let assay = attrs["Assay"] ?? attrs["assay"] ?? ""
+                let cat = attrs["kategori"] ?? attrs["Kategori"] ?? (feat.folderPath.isEmpty ? "Impor KMZ" : feat.folderPath)
+                let elevAttr = attrs["Elevasi"] ?? attrs["elevasi"] ?? attrs["Elevation"]
+                let elev = geo.altitude ?? elevAttr.flatMap { StakeoutCoordinateParser.parseDouble($0) }
+
+                let pm = UserPlacemark(
+                    id: UUID().uuidString,
+                    mapId: map.id,
+                    title: feat.name.isEmpty ? "Titik \(importedPoints + 1)" : feat.name,
+                    description: feat.description,
+                    category: cat,
+                    colorHex: sym.fallbackColorHex,
+                    symbolId: sym.id,
+                    sourceLayerId: layerId,
+                    folderPath: feat.folderPath,
+                    oreGrade: grade,
+                    miningMethod: method,
+                    assayValue: assay,
+                    attributes: attrs,
+                    latitude: geo.latitude,
+                    longitude: geo.longitude,
+                    altitude: elev,
+                    pageX: pagePt?.x,
+                    pageY: pagePt?.y,
+                    gpsAccuracyMeters: nil,
+                    photoPath: copiedPhotoPath,
+                    createdAt: (feat.timestampMs ?? (now * 1000.0)) / 1000.0,
+                    updatedAt: now
+                )
+                upsertPlacemark(pm)
+                importedPoints += 1
+            } else {
+                remainingFeatures.append(feat)
+            }
+        }
+
+        let vectorDoc = KmlDocument(name: doc.name.isEmpty ? displayName : doc.name, features: remainingFeatures)
+        let record = KmlLayerRecord(
+            id: layerId,
+            mapId: map.id,
+            name: displayName,
+            filePath: stagedURL.path,
+            isVisible: true,
+            featureCount: doc.features.count,
+            createdAt: now,
+            document: vectorDoc
+        )
+
+        lock.lock()
+        snapshot.layers.insert(record, at: 0)
+        updateMapCountsLocked(mapId: map.id)
+        saveLocked()
+        lock.unlock()
+
+        return (record, importedPoints, remainingFeatures.count)
+    }
+
+    func finalizeDxfImport(
+        map: PdfMapRecord,
+        layerId: String,
+        displayName: String,
+        stagedURL: URL,
+        utmZone: IndonesiaUtmZone
+    ) throws -> (layer: KmlLayerRecord, importedPoints: Int, vectorFeatureCount: Int) {
+        let doc = try DxfParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName)
+        saveDxfUtmSidecar(utmZone, for: stagedURL)
+
+        let now = Date().timeIntervalSince1970
+        let record = KmlLayerRecord(
+            id: layerId,
+            mapId: map.id,
+            name: displayName,
+            filePath: stagedURL.path,
+            isVisible: true,
+            featureCount: doc.features.count,
+            createdAt: now,
+            document: doc
+        )
+
+        lock.lock()
+        snapshot.layers.insert(record, at: 0)
+        updateMapCountsLocked(mapId: map.id)
+        saveLocked()
+        lock.unlock()
+
+        return (record, 0, doc.features.count)
+    }
+
+    func toggleLayerVisibility(layerId: String, isVisible: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let idx = snapshot.layers.firstIndex(where: { $0.id == layerId }) {
+            snapshot.layers[idx].isVisible = isVisible
+            saveLocked()
+        }
+    }
+
+    func deleteLayer(_ layer: KmlLayerRecord) {
+        lock.lock()
+        defer { lock.unlock() }
+        try? fm.removeItem(atPath: layer.filePath)
+        try? fm.removeItem(atPath: layer.filePath + ".utm")
+        let mediaDir = layersDir.appendingPathComponent("media_\(layer.id)", isDirectory: true)
+        try? fm.removeItem(at: mediaDir)
+
+        snapshot.layers.removeAll { $0.id == layer.id }
+        let linked = snapshot.placemarks.filter { $0.sourceLayerId == layer.id }
+        for pm in linked {
+            if let p = pm.photoPath { try? fm.removeItem(atPath: p) }
+        }
+        snapshot.placemarks.removeAll { $0.sourceLayerId == layer.id }
+        updateMapCountsLocked(mapId: layer.mapId)
+        saveLocked()
+    }
+
+    private func saveDxfUtmSidecar(_ zone: IndonesiaUtmZone, for fileURL: URL) {
+        let sidecar = URL(fileURLWithPath: fileURL.path + ".utm")
+        try? zone.id.write(to: sidecar, atomically: true, encoding: .utf8)
+    }
+
+    private func readDxfUtmSidecar(for fileURL: URL) -> IndonesiaUtmZone? {
+        let sidecar = URL(fileURLWithPath: fileURL.path + ".utm")
+        guard let raw = try? String(contentsOf: sidecar, encoding: .utf8) else { return nil }
+        return IndonesiaUtmCatalog.byId(raw)
+    }
+
+    // MARK: - Photos & Exports
+
+    func savePhotoImage(_ image: UIImage) -> String? {
+        let dest = photosDir.appendingPathComponent("\(UUID().uuidString).jpg")
+        // Downscale giant photos gently to keep KMZ export snappy while crisp
+        let maxSide: CGFloat = 1600
+        let size = image.size
+        let scale = min(1.0, maxSide / max(size.width, size.height, 1))
+        let outImg: UIImage
+        if scale < 1.0 {
+            let targetSize = CGSize(width: size.width * scale, height: size.height * scale)
+            let renderer = UIGraphicsImageRenderer(size: targetSize)
+            outImg = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: targetSize))
+            }
+        } else {
+            outImg = image
+        }
+        guard let jpeg = outImg.jpegData(compressionQuality: 0.84) else { return nil }
+        do {
+            try jpeg.write(to: dest, options: .atomic)
+            return dest.path
+        } catch {
+            return nil
+        }
+    }
+
+    func exportKmz(map: PdfMapRecord, placemarks: [UserPlacemark], layers: [KmlLayerRecord]) throws -> URL {
+        let safe = sanitizeFilename(map.name)
+        let outURL = exportsDir.appendingPathComponent("\(safe)_AMM_Maps.kmz")
+        return try KmlExporter.exportKmzFile(to: outURL, documentName: map.name, placemarks: placemarks, vectorLayers: layers)
+    }
+
+    func exportKml(map: PdfMapRecord, placemarks: [UserPlacemark], layers: [KmlLayerRecord]) throws -> URL {
+        let safe = sanitizeFilename(map.name)
+        let outURL = exportsDir.appendingPathComponent("\(safe)_AMM_Maps.kml")
+        return try KmlExporter.exportKmlFile(to: outURL, documentName: map.name, placemarks: placemarks, vectorLayers: layers)
+    }
+
+    private func sanitizeFilename(_ name: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-"))
+        let cleaned = name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
+        let str = String(cleaned)
+        return str.isEmpty ? "AMM_Maps_Export" : str
+    }
+
+    // MARK: - Sharp Vector PDF Rendering (Anti-Blur up to 25x Zoom)
+
+    static func renderPdfBaseImage(pdfPath: String, maxDimension: CGFloat = 2048) -> UIImage? {
+        let url = URL(fileURLWithPath: pdfPath)
+        guard let doc = CGPDFDocument(url as CFURL), let page = doc.page(at: 1) else { return nil }
+        let box = page.getBoxRect(.cropBox).isEmpty ? page.getBoxRect(.mediaBox) : page.getBoxRect(.cropBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+
+        let scale = maxDimension / max(box.width, box.height)
+        let width = max(Int(round(box.width * scale)), 1)
+        let height = max(Int(round(box.height * scale)), 1)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setFillColor(UIColor.white.cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            cg.interpolationQuality = .high
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+
+            // Flip Y for CoreGraphics PDF coordinate space
+            cg.translateBy(x: 0, y: CGFloat(height))
+            cg.scaleBy(x: scale, y: -scale)
+            cg.translateBy(x: -box.origin.x, y: -box.origin.y)
+            cg.drawPDFPage(page)
+        }
+    }
+
+    /// Renders a cropped high-resolution vector tile from page 1 of a GeoPDF.
+    /// `cropNormRect` uses top-left normalized page coordinates in `[0, 1] x [0, 1]`.
+    static func renderPdfViewportTile(
+        pdfPath: String,
+        cropNormRect: CGRect,
+        outputPixelSize: CGSize
+    ) -> UIImage? {
+        let url = URL(fileURLWithPath: pdfPath)
+        guard let doc = CGPDFDocument(url as CFURL), let page = doc.page(at: 1) else { return nil }
+        let box = page.getBoxRect(.cropBox).isEmpty ? page.getBoxRect(.mediaBox) : page.getBoxRect(.cropBox)
+        guard box.width > 0, box.height > 0,
+              cropNormRect.width > 1e-6, cropNormRect.height > 1e-6 else { return nil }
+
+        let outW = max(Int(min(outputPixelSize.width, 2048)), 64)
+        let outH = max(Int(min(outputPixelSize.height, 2048)), 64)
+
+        let scaleX = CGFloat(outW) / (cropNormRect.width * box.width)
+        let scaleY = CGFloat(outH) / (cropNormRect.height * box.height)
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: outW, height: outH), format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setFillColor(UIColor.white.cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: outW, height: outH))
+            cg.interpolationQuality = .high
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+
+            // Map normalized crop rect (top-left origin) -> PDF space (bottom-left origin)
+            let pdfLeft = box.origin.x + cropNormRect.minX * box.width
+            let pdfBottom = box.origin.y + (1.0 - cropNormRect.maxY) * box.height
+
+            cg.translateBy(x: 0, y: CGFloat(outH))
+            cg.scaleBy(x: scaleX, y: -scaleY)
+            cg.translateBy(x: -pdfLeft, y: -pdfBottom)
+            cg.drawPDFPage(page)
+        }
+    }
+
+    /// Generates a crisp OSM-style grid & badge thumbnail for OSM virtual maps (matches Android).
+    static func generateOsmThumbnailImage() -> UIImage? {
+        let size = CGSize(width: 240, height: 240)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            // Soft topographic green-blue land/water background
+            UIColor(red: 0.89, green: 0.95, blue: 0.91, alpha: 1.0).setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+
+            // Grid lines
+            UIColor(red: 0.72, green: 0.86, blue: 0.78, alpha: 1.0).setStroke()
+            cg.setLineWidth(1.5)
+            for step in stride(from: CGFloat(30), to: 240, by: 30) {
+                cg.move(to: CGPoint(x: step, y: 0))
+                cg.addLine(to: CGPoint(x: step, y: 240))
+                cg.move(to: CGPoint(x: 0, y: step))
+                cg.addLine(to: CGPoint(x: 240, y: step))
+            }
+            cg.strokePath()
+
+            // Simulated roads
+            UIColor(red: 0.96, green: 0.76, blue: 0.30, alpha: 0.95).setStroke()
+            cg.setLineWidth(7)
+            cg.move(to: CGPoint(x: 0, y: 170))
+            cg.addCurve(to: CGPoint(x: 240, y: 65), control1: CGPoint(x: 80, y: 145), control2: CGPoint(x: 155, y: 100))
+            cg.strokePath()
+
+            // Forest green badge
+            let badgeRect = CGRect(x: 56, y: 92, width: 128, height: 56)
+            let path = UIBezierPath(roundedRect: badgeRect, cornerRadius: 14)
+            UIColor(red: 0.059, green: 0.318, blue: 0.196, alpha: 0.94).setFill()
+            path.fill()
+
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.boldSystemFont(ofSize: 28),
+                .foregroundColor: UIColor.white
+            ]
+            let title = "OSM" as NSString
+            let textSize = title.size(withAttributes: attrs)
+            title.draw(
+                at: CGPoint(
+                    x: badgeRect.midX - textSize.width / 2,
+                    y: badgeRect.midY - textSize.height / 2
+                ),
+                withAttributes: attrs
+            )
+        }
+    }
+}
