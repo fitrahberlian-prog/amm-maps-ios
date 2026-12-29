@@ -370,10 +370,13 @@ struct StakeoutHudCard: View {
     let usingGpsOrigin: Bool
     let utmZonePref: IndonesiaUtmZone
     let isDark: Bool
+    var headingDeg: Double? = nil
     let onFocus: () -> Void
     let onSavePoint: () -> Void
     let onEditTarget: () -> Void
     let onClose: () -> Void
+
+    @State private var showBullseye = true
 
     var body: some View {
         let distance = originGeo.map { GeoMath.distanceMeters($0, target.geoPoint) }
@@ -384,6 +387,7 @@ struct StakeoutHudCard: View {
             return tAlt - oAlt
         }()
         let arrived = (distance ?? 999) <= 2.0
+        let liveHeading = headingDeg ?? 0.0
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -407,7 +411,7 @@ struct StakeoutHudCard: View {
                                 .clipShape(Capsule())
                         }
                     }
-                    Text(usingGpsOrigin ? "Dari GPS Live" : "Dari Crosshair Peta")
+                    Text(usingGpsOrigin ? "GPS Live • Hadap \(Int(liveHeading))°" : "Crosshair Peta")
                         .font(.system(size: 10))
                         .foregroundColor(.white.opacity(0.72))
                 }
@@ -425,6 +429,14 @@ struct StakeoutHudCard: View {
                     }
                 }
 
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showBullseye.toggle() }
+                } label: {
+                    Image(systemName: showBullseye ? "target" : "circle.dashed")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(showBullseye ? Color(hex: 0x38BDF8) : .white.opacity(0.7))
+                }
+
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 19))
@@ -432,7 +444,70 @@ struct StakeoutHudCard: View {
                 }
             }
 
-            if let (dx, dy) = deltas {
+            // Realtime Sensor-Fused Heading-Up Bullseye Radar
+            if showBullseye, let dist = distance, let brg = bearing {
+                let relRad = (brg - liveHeading) * .pi / 180.0
+                let fwdM = dist * cos(relRad)
+                let rightM = dist * sin(relRad)
+                let maxScale: Double = dist <= 1.0 ? 1.0 : (dist <= 5.0 ? 5.0 : (dist <= 20.0 ? 20.0 : 50.0))
+
+                HStack(spacing: 12) {
+                    Canvas { ctx, size in
+                        let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                        let rMax = min(size.width, size.height) / 2 - 6
+
+                        // Forward sight cone
+                        var cone = Path()
+                        cone.move(to: c)
+                        cone.addLine(to: CGPoint(x: c.x - rMax * 0.34, y: c.y - rMax))
+                        cone.addLine(to: CGPoint(x: c.x + rMax * 0.34, y: c.y - rMax))
+                        cone.closeSubpath()
+                        ctx.fill(cone, with: .color(Color(hex: 0x38BDF8, alpha: 0.16)))
+
+                        // Concentric rings
+                        for frac in [1.0, 0.65, 0.32] {
+                            let r = rMax * frac
+                            let rect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
+                            ctx.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(0.24)), lineWidth: 1)
+                        }
+
+                        // Rotating North indicator synced to live magnetometer+gyro heading
+                        let northRad = -liveHeading * .pi / 180.0
+                        let nPt = CGPoint(x: c.x + CGFloat(sin(northRad)) * rMax, y: c.y - CGFloat(cos(northRad)) * rMax)
+                        ctx.fill(Path(ellipseIn: CGRect(x: nPt.x - 4, y: nPt.y - 4, width: 8, height: 8)), with: .color(Color(hex: 0xEF4444)))
+
+                        // Center device dot
+                        ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(Color(hex: 0x38BDF8)))
+
+                        // Target dot rotated relative to phone heading
+                        let tx = min(max(rightM / maxScale, -1.0), 1.0)
+                        let ty = min(max(-fwdM / maxScale, -1.0), 1.0)
+                        let tPt = CGPoint(x: c.x + CGFloat(tx) * rMax, y: c.y + CGFloat(ty) * rMax)
+                        var line = Path()
+                        line.move(to: c)
+                        line.addLine(to: tPt)
+                        ctx.stroke(line, with: .color(arrived ? Color(hex: 0x4ADE80) : AMMTheme.stakeoutOrange), lineWidth: 2)
+                        ctx.fill(Path(ellipseIn: CGRect(x: tPt.x - 5.5, y: tPt.y - 5.5, width: 11, height: 11)), with: .color(arrived ? Color(hex: 0x4ADE80) : AMMTheme.stakeoutOrange))
+                    }
+                    .frame(width: 82, height: 82)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(fwdM >= 0 ? String(format: "MAJU %.2f m", abs(fwdM)) : String(format: "MUNDUR %.2f m", abs(fwdM)))
+                            .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                            .foregroundColor(Color(hex: 0x38BDF8))
+                        Text(rightM >= 0 ? String(format: "KANAN %.2f m", abs(rightM)) : String(format: "KIRI %.2f m", abs(rightM)))
+                            .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                            .foregroundColor(Color(hex: 0xFBBF24))
+                        if let dz = deltaZ {
+                            Text(dz >= 0 ? String(format: "FILL %+.2f m", dz) : String(format: "CUT %.2f m", dz))
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(dz >= 0 ? Color(hex: 0x4ADE80) : Color(hex: 0xF87171))
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 2)
+            } else if let (dx, dy) = deltas {
                 HStack(spacing: 8) {
                     deltaChip(
                         title: "ΔX (E)",
@@ -458,14 +533,10 @@ struct StakeoutHudCard: View {
             }
         }
         .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(hex: isDark ? 0x09101C : 0x111827, alpha: 0.94))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke((arrived ? Color(hex: 0x22C55E) : AMMTheme.stakeoutOrange).opacity(0.8), lineWidth: 1.3)
-                )
-                .shadow(color: .black.opacity(0.32), radius: 6, x: 0, y: 2)
+        .ammLiquidGlass(cornerRadius: 16, isDark: true, tint: Color(hex: 0x09101C))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke((arrived ? Color(hex: 0x22C55E) : AMMTheme.stakeoutOrange).opacity(0.8), lineWidth: 1.3)
         )
     }
 

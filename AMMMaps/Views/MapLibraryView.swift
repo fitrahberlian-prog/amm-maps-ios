@@ -43,12 +43,12 @@ struct MapLibraryView: View {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 14) {
                                 HStack {
-                                    Text("Daftar Peta & Proyek GIS (\(viewModel.maps.count))")
+                                    Text("Daftar Peta (\(viewModel.maps.count))")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
                                     Spacer()
                                     if isIPad {
-                                        Label("Mode iPad Pro GIS + Handoff Aktif", systemImage: "ipad.and.iphone")
+                                        Label("Handoff Aktif", systemImage: "ipad.and.iphone")
                                             .font(.caption2.weight(.bold))
                                             .foregroundColor(AMMTheme.accent(isDark: isDark))
                                             .padding(.horizontal, 10)
@@ -69,7 +69,7 @@ struct MapLibraryView: View {
                                     }
                                 }
 
-                                Text("AMM Maps v5.0.0 (\(isIPad ? "iPad Pro GIS + 3D Mining" : "iOS Universal")) • PT Antareja Mahada Makmur • Fitra Berlian")
+                                Text("AMM Maps v\(AMMAppVersion.short) • PT Antareja Mahada Makmur")
                                     .font(.caption2)
                                     .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
                                     .frame(maxWidth: .infinity)
@@ -83,7 +83,7 @@ struct MapLibraryView: View {
                 }
             }
 
-            // Floating Action Buttons (+ GIS/QGIS/3D / + GeoPDF/TIFF/ECW)
+            // Floating Action Buttons
             HStack(spacing: 10) {
                 if isIPad {
                     Button {
@@ -92,7 +92,7 @@ struct MapLibraryView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "cube.transparent.fill")
                                 .font(.system(size: 15, weight: .bold))
-                            Text("Buka QGIS / 00T / BMF / Surpac")
+                            Text("Buka File GIS / 3D")
                                 .font(.subheadline.weight(.semibold))
                         }
                         .foregroundColor(.white)
@@ -118,11 +118,7 @@ struct MapLibraryView: View {
                     .foregroundColor(.white)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(AMMTheme.fabPrimary(isDark: isDark))
-                            .shadow(color: .black.opacity(0.28), radius: 8, x: 0, y: 4)
-                    )
+                    .ammLiquidGlass(cornerRadius: 18, isDark: isDark, tint: AMMTheme.fabPrimary(isDark: isDark))
                 }
             }
             .padding(.trailing, 18)
@@ -199,7 +195,7 @@ struct MapLibraryView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(isIPad ? "AMM Maps Pro v5.0 (iPad GIS)" : "AMM Maps v5.0")
+                Text("AMM Maps v\(AMMAppVersion.short)")
                     .font(.headline.weight(.bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -228,7 +224,7 @@ struct MapLibraryView: View {
                 .background(Color.white.opacity(0.14))
                 .clipShape(Capsule())
             }
-            .accessibilityLabel("Continuity Handoff iPhone iPad")
+            .accessibilityLabel("Handoff")
 
             Button {
                 showCreateOsmSheet = true
@@ -254,7 +250,7 @@ struct MapLibraryView: View {
                     .foregroundColor(isDark ? Color(hex: 0xFDE047) : .white)
                     .frame(width: 34, height: 34)
             }
-            .accessibilityLabel("Tema Tampilan (\(viewModel.themeMode.label))")
+            .accessibilityLabel("Tema Tampilan")
 
             Button {
                 showAboutSheet = true
@@ -290,17 +286,9 @@ struct MapLibraryView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .shadow(color: .black.opacity(0.2), radius: 8, x: 0, y: 4)
 
-            Text(isIPad ? "AMM Maps Pro GIS" : "AMM Maps")
+            Text("AMM Maps v\(AMMAppVersion.short)")
                 .font(.title2.weight(.bold))
                 .foregroundColor(AMMTheme.onSurface(isDark: isDark))
-
-            Text(isIPad
-                 ? "Buka GeoPDF, GeoTIFF, GeoPackage, Shapefile, CSV, Vulcan .00t, ECW, atau lanjutkan sesi Handoff dari iPhone Anda."
-                 : "Impor GeoPDF atau buat peta OSM untuk memulai.")
-                .font(.subheadline)
-                .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 12)
 
             VStack(spacing: 10) {
                 Button {
@@ -308,7 +296,7 @@ struct MapLibraryView: View {
                 } label: {
                     HStack {
                         Image(systemName: "doc.badge.plus")
-                        Text(isIPad ? "Impor GeoPDF / GeoTIFF (.pdf, .tif)" : "Impor File GeoPDF")
+                        Text(isIPad ? "Impor PDF / TIFF / ECW" : "Impor GeoPDF")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -324,7 +312,7 @@ struct MapLibraryView: View {
                     } label: {
                         HStack {
                             Image(systemName: "square.3.layers.3d.down.right")
-                            Text("Buka File GIS (GPKG, SHP, CSV, 00T, ECW, DXF)")
+                            Text("Buka File GIS / 3D")
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
@@ -340,7 +328,7 @@ struct MapLibraryView: View {
                 } label: {
                     HStack {
                         Image(systemName: "globe.asia.australia.fill")
-                        Text("Buat Peta OSM (Tanpa PDF)")
+                        Text("Peta OSM")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -362,11 +350,7 @@ struct MapLibraryView: View {
                 .padding(.top, 6)
         }
         .padding(24)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(AMMTheme.surface(isDark: isDark))
-                .shadow(color: .black.opacity(isDark ? 0.35 : 0.08), radius: 12, x: 0, y: 4)
-        )
+        .ammLiquidGlass(cornerRadius: 22, isDark: isDark)
     }
 }
 
@@ -505,7 +489,7 @@ struct CreateOsmMapSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Buat kanvas peta dasar OpenStreetMap (OSM Standar, OpenTopoMap, Satelit Esri) tanpa perlu file GeoPDF. Tile yang dibuka otomatis tersimpan di cache offline perangkat.")
+                Text("Buat kanvas peta dasar (OSM, Topo, Satelit Bing) tanpa file GeoPDF.")
                     .font(.footnote)
                     .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
 
@@ -551,61 +535,31 @@ struct AboutAppSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showMailFallbackAlert = false
 
-    private let appVersion = "5.0.0"
-    private var isIPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var shortVersion: String { AMMAppVersion.short }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 Image("AMMMapsLogo")
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 92, height: 92)
+                    .frame(width: 88, height: 88)
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-                VStack(spacing: 4) {
-                    Text(isIPad ? "AMM Maps Pro GIS" : "AMM Maps")
-                        .font(.title2.weight(.bold))
-                    Text(isIPad
-                         ? "Versi \(appVersion) (iPad Pro GIS • Continuity Handoff)"
-                         : "Versi \(appVersion) (iOS iPhone • Continuity Handoff)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(AMMTheme.accent(isDark: isDark))
-                }
+                Text("AMM Maps v\(shortVersion)")
+                    .font(.title2.weight(.bold))
 
-                VStack(alignment: .leading, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Perusahaan")
-                            .font(.caption2)
-                            .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
-                        Text("PT Antareja Mahada Makmur (AMM)")
-                            .font(.subheadline.weight(.bold))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Pengembang / Developer")
-                            .font(.caption2)
-                            .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
-                        Text("Fitra Berlian")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundColor(AMMTheme.accent(isDark: isDark))
-                    }
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AMMTheme.surfaceVariant(isDark: isDark))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                Text("PT Antareja Mahada Makmur")
+                    .font(.subheadline.weight(.semibold))
 
-                Text(isIPad
-                     ? "Super App GIS lapangan & tambang khusus iPad: GeoPDF, GeoTIFF, GPKG, SHP, CSV, Vulcan .00t, ECW, DXF, KMZ, digitasi vektor QGIS, dan Continuity Handoff."
-                     : "Aplikasi peta lapangan untuk GeoPDF, OSM, KMZ/KML, DXF, dan Continuity Handoff ke iPad.")
-                    .font(.footnote)
-                    .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
-                    .multilineTextAlignment(.center)
+                Text("Developer: Fitra Berlian")
+                    .font(.footnote.weight(.medium))
+                    .foregroundColor(AMMTheme.accent(isDark: isDark))
 
                 Button {
                     openFeedbackEmail()
                 } label: {
-                    Label("Kirim Masukan ke Pengembang", systemImage: "envelope.fill")
+                    Label("Kirim Masukan", systemImage: "envelope.fill")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -613,42 +567,41 @@ struct AboutAppSheet: View {
                         .foregroundColor(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                .padding(.top, 6)
 
                 Spacer()
             }
             .padding(22)
-            .navigationTitle("Tentang AMM Maps")
+            .navigationTitle("Tentang Aplikasi")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Tutup") { dismiss() }
                 }
             }
-            .alert("Aplikasi Email Tidak Tersedia", isPresented: $showMailFallbackAlert) {
+            .alert("Email Tidak Tersedia", isPresented: $showMailFallbackAlert) {
                 Button("Salin Email") {
                     UIPasteboard.general.string = "fitraberlian2@gmail.com"
                 }
                 Button("Tutup", role: .cancel) {}
             } message: {
-                Text("Kirim masukan ke fitraberlian2@gmail.com dengan subjek: Masukan AMM Maps iOS/iPadOS v\(appVersion)")
+                Text("Kirim masukan ke fitraberlian2@gmail.com (AMM Maps v\(shortVersion))")
             }
         }
     }
 
     private func openFeedbackEmail() {
-        let subject = "Masukan AMM Maps iOS/iPadOS v\(appVersion)"
+        let subject = "Masukan AMM Maps v\(shortVersion)"
         let iosVer = UIDevice.current.systemVersion
         let deviceName = UIDevice.current.model
         let body = """
-        Halo Fitra Berlian (Pengembang AMM Maps),
+        Halo Fitra Berlian,
 
-        Versi Aplikasi: AMM Maps v\(appVersion) (iOS & iPadOS)
+        Versi: AMM Maps v\(shortVersion)
         Perangkat: \(deviceName) (iOS/iPadOS \(iosVer))
 
-        Masukan / Perbaikan / Fitur yang Diharapkan:
+        Masukan / Perbaikan:
         - 
-
-        (Lampirkan screenshot kendala aplikasi jika ada)
         """
         var comps = URLComponents()
         comps.scheme = "mailto"

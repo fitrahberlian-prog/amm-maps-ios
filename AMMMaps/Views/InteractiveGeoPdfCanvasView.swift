@@ -39,6 +39,7 @@ struct InteractiveGeoPdfCanvasView: View {
     var onDigitizeTapGeo: ((GeoPoint) -> Void)? = nil
     var onDigitizedFeatureTapped: ((DigitizedFeature) -> Void)? = nil
     var onZoomChanged: ((Double) -> Void)? = nil
+    var onPlacemarkMoved: ((UserPlacemark, PagePoint) -> Void)? = nil
 
     @State private var baseImage: UIImage? = nil
     @State private var highResTile: HighResPdfTile? = nil
@@ -50,6 +51,8 @@ struct InteractiveGeoPdfCanvasView: View {
     @State private var pinchStartScale: CGFloat? = nil
     @State private var pinchStartOffset: CGSize? = nil
     @State private var canvasSize: CGSize = .zero
+    @State private var draggingPlacemark: UserPlacemark? = nil
+    @State private var dragPinScreenPos: CGPoint? = nil
 
     private let minScale: CGFloat = 0.8
     private let maxScale: CGFloat = 25.0
@@ -324,14 +327,20 @@ struct InteractiveGeoPdfCanvasView: View {
             } else {
                 screenPt = nil
             }
-            guard let sp = screenPt else { continue }
+            guard let origSp = screenPt else { continue }
+            let isDraggingThis = (draggingPlacemark?.id == pm.id && dragPinScreenPos != nil)
+            let sp = isDraggingThis ? dragPinScreenPos! : origSp
             guard sp.x >= -60, sp.x <= size.width + 60, sp.y >= -60, sp.y <= size.height + 60 else { continue }
 
-            let isSelected = (pm.id == selectedPlacemarkId)
+            let isSelected = (pm.id == selectedPlacemarkId) || isDraggingThis
             let sym = AvenzaSymbolCatalog.byId(pm.symbolId)
             let iconBaseHeight: CGFloat = isSelected ? 42 : 34
 
-            if isSelected {
+            if isDraggingThis {
+                let ring = Path(ellipseIn: CGRect(x: sp.x - 18, y: sp.y - 18, width: 36, height: 36))
+                context.fill(ring, with: .color(Color(hex: 0x10B981, alpha: 0.30)))
+                context.stroke(ring, with: .color(Color(hex: 0x10B981)), lineWidth: 2.2)
+            } else if isSelected {
                 let halo = Path(ellipseIn: CGRect(x: sp.x - 16, y: sp.y - 16, width: 32, height: 32))
                 context.fill(halo, with: .color(AMMTheme.amberAccent.opacity(0.32)))
                 context.stroke(halo, with: .color(AMMTheme.amberAccent), lineWidth: 2)
@@ -575,6 +584,7 @@ struct InteractiveGeoPdfCanvasView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { value in
+                guard draggingPlacemark == nil else { return }
                 if dragStartOffset == nil { dragStartOffset = offset }
                 let base = dragStartOffset ?? .zero
                 offset = CGSize(
@@ -584,6 +594,7 @@ struct InteractiveGeoPdfCanvasView: View {
                 emitCrosshair(size: canvasSize)
             }
             .onEnded { _ in
+                guard draggingPlacemark == nil else { return }
                 dragStartOffset = nil
                 scheduleHighResTileRender()
             }
@@ -629,9 +640,32 @@ struct InteractiveGeoPdfCanvasView: View {
     }
 
     private var longPressGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.5)
+        LongPressGesture(minimumDuration: 0.45)
             .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard toolMode == .normal else { return }
+                if case .second(true, let drag?) = value {
+                    if draggingPlacemark == nil {
+                        if let hit = hitTestPlacemark(at: drag.startLocation) {
+                            draggingPlacemark = hit
+                            dragPinScreenPos = drag.location
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        }
+                    } else {
+                        dragPinScreenPos = drag.location
+                    }
+                }
+            }
             .onEnded { value in
+                if let pm = draggingPlacemark, let pos = dragPinScreenPos {
+                    draggingPlacemark = nil
+                    dragPinScreenPos = nil
+                    let pp = screenToPage(pos, size: canvasSize)
+                    onPlacemarkMoved?(pm, pp)
+                    return
+                }
+                draggingPlacemark = nil
+                dragPinScreenPos = nil
                 if case .second(true, let drag) = value {
                     let loc = drag?.location ?? CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
                     let pp = screenToPage(loc, size: canvasSize)
@@ -639,6 +673,30 @@ struct InteractiveGeoPdfCanvasView: View {
                     onLongPressPoint(gp, pp)
                 }
             }
+    }
+
+    private func hitTestPlacemark(at loc: CGPoint) -> UserPlacemark? {
+        let hiddenLayerIds = Set(kmlLayers.filter { !$0.isVisible }.map { $0.id })
+        var bestPm: UserPlacemark? = nil
+        var bestDist: CGFloat = 38.0
+        for pm in placemarks {
+            if let srcId = pm.sourceLayerId, hiddenLayerIds.contains(srcId) { continue }
+            let sp: CGPoint?
+            if map.transform.isGeoreferenced {
+                sp = geoToScreen(GeoPoint(latitude: pm.latitude, longitude: pm.longitude), size: canvasSize)
+            } else if let px = pm.pageX, let py = pm.pageY {
+                sp = pageToScreen(PagePoint(x: px, y: py), size: canvasSize)
+            } else {
+                sp = nil
+            }
+            guard let pt = sp else { continue }
+            let d = hypot(pt.x - loc.x, pt.y - loc.y)
+            if d < bestDist {
+                bestDist = d
+                bestPm = pm
+            }
+        }
+        return bestPm
     }
 
     private func handleTap(at loc: CGPoint) {

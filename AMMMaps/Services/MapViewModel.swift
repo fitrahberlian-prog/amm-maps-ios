@@ -83,13 +83,11 @@ final class MapViewModel: ObservableObject {
     @Published var pendingExport: PendingExportPayload? = nil
     @Published var handoffBannerMessage: String? = nil
 
-    // v5.0.0 Cross-Platform Field Pro + iPad Engineering Studio State
+    // v5.1.0 Field & iPad Analysis State
     @Published var autoWatermarkEnabled: Bool = true
-    @Published var trackSession = TrackSession()
     @Published var hazardZones: [HazardZone] = []
     @Published var geofenceAlert: GeofenceAlertState? = nil
-    @Published var offlineCacheProgress: OfflineCacheProgress? = nil
-    @Published var offlineCacheSizeMb: Double = 0.0
+    @Published var unsafeRadiusMuted: Bool = false
     @Published var vertexSnappingEnabled: Bool = true
     @Published var freehandSketchEnabled: Bool = false
 
@@ -99,6 +97,7 @@ final class MapViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
     private var handoffThrottleTask: Task<Void, Never>?
+    private var unsafeRadiusAlertTask: Task<Void, Never>?
 
     private enum PrefKeys {
         static let utmZoneId = "amm_maps_utm_zone_id"
@@ -141,7 +140,7 @@ final class MapViewModel: ObservableObject {
             .store(in: &cancellables)
 
         refreshMaps()
-        refreshOfflineCacheSize()
+        startUnsafeRadiusRepeatingLoop()
     }
 
     // MARK: - Computed Helpers
@@ -271,7 +270,7 @@ final class MapViewModel: ObservableObject {
 
     func importGeoTiff(from url: URL) {
         guard isIPadDevice else {
-            showToast("Format GeoTIFF (.tif/.tiff) hanya didukung pada AMM Maps versi iPad Pro GIS.")
+            showToast("Format GeoTIFF (.tif/.tiff) hanya didukung pada AMM Maps versi iPad.")
             return
         }
         busyMessage = "Mengimpor Raster GeoTIFF..."
@@ -301,7 +300,7 @@ final class MapViewModel: ObservableObject {
     /// Automatically decodes an ERDAS `.ecw` raster directly into a georeferenced GeoTIFF on iPad (zero QGIS required!).
     func importEcwAutoConvert(from url: URL) {
         guard isIPadDevice else {
-            showToast("Format ECW (.ecw) hanya didukung pada AMM Maps versi iPad Pro GIS.")
+            showToast("Format ECW (.ecw) hanya didukung pada AMM Maps versi iPad.")
             return
         }
         busyMessage = "Mengonversi ECW → GeoTIFF otomatis (Wavelet)..."
@@ -378,7 +377,7 @@ final class MapViewModel: ObservableObject {
     func importVectorFile(from url: URL) {
         let ext = url.pathExtension.lowercased()
         if !isIPadDevice && Self.iPadOnlyProExtensions.contains(ext) {
-            showToast("Format .\(ext.uppercased()) khusus AMM Maps versi iPad Pro GIS. Di iPhone mendukung GeoPDF, OSM, KMZ/KML, & DXF.")
+            showToast("Format .\(ext.uppercased()) khusus AMM Maps versi iPad. Di iPhone mendukung GeoPDF, OSM, KMZ/KML, & DXF.")
             return
         }
         if ext == "tif" || ext == "tiff" {
@@ -1274,7 +1273,7 @@ final class MapViewModel: ObservableObject {
 
     func openQgisProject(from url: URL) {
         guard isIPadDevice else {
-            showToast("Proyek QGIS (.qgs/.qgz) hanya didukung pada AMM Maps versi iPad Pro GIS.")
+            showToast("Proyek QGIS (.qgs/.qgz) hanya didukung pada AMM Maps versi iPad.")
             return
         }
         busyMessage = "Membaca proyek QGIS..."
@@ -1742,7 +1741,7 @@ final class MapViewModel: ObservableObject {
     func handleIncomingFileURL(_ url: URL) {
         let ext = url.pathExtension.lowercased()
         if !isIPadDevice && Self.iPadOnlyProExtensions.contains(ext) {
-            showToast("Format .\(ext.uppercased()) khusus AMM Maps versi iPad Pro GIS. Di iPhone mendukung GeoPDF, OSM, KMZ/KML, & DXF.")
+            showToast("Format .\(ext.uppercased()) khusus AMM Maps versi iPad. Di iPhone mendukung GeoPDF, OSM, KMZ/KML, & DXF.")
             return
         }
         switch ext {
@@ -1775,7 +1774,7 @@ final class MapViewModel: ObservableObject {
         }
     }
 
-    // MARK: - v5.0.0 Field Pro + Apple Hardware + iPad Pro Engineering Studio
+    // MARK: - v5.1.0 Field & iPad Analysis Actions
 
     func setAutoWatermarkEnabled(_ enabled: Bool) {
         autoWatermarkEnabled = enabled
@@ -1784,7 +1783,7 @@ final class MapViewModel: ObservableObject {
 
     func toggleVertexSnapping() {
         vertexSnappingEnabled.toggle()
-        showToast(vertexSnappingEnabled ? "Vertex Snapping Apple Pencil: AKTIF" : "Vertex Snapping: Nonaktif")
+        showToast(vertexSnappingEnabled ? "Vertex Snapping: Aktif" : "Vertex Snapping: Nonaktif")
     }
 
     func toggleFreehandSketch() {
@@ -1792,7 +1791,29 @@ final class MapViewModel: ObservableObject {
         if freehandSketchEnabled && toolMode == .normal {
             startDigitize(.polygon)
         }
-        showToast(freehandSketchEnabled ? "Mode Sketsa Geologi Freehand (Apple Pencil) aktif" : "Mode Sketsa Freehand dimatikan")
+        showToast(freehandSketchEnabled ? "Sketsa Freehand: Aktif" : "Sketsa Freehand: Nonaktif")
+    }
+
+    func toggleUnsafeRadiusMute() {
+        unsafeRadiusMuted.toggle()
+        if unsafeRadiusMuted {
+            LiveActivityBannerService.shared.stopUnsafeRadiusSpeech()
+        }
+    }
+
+    private func startUnsafeRadiusRepeatingLoop() {
+        unsafeRadiusAlertTask?.cancel()
+        unsafeRadiusAlertTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_200_000_000)
+                await MainActor.run {
+                    guard let self else { return }
+                    if let alert = self.geofenceAlert, alert.isInside, !self.unsafeRadiusMuted {
+                        LiveActivityBannerService.shared.triggerUnsafeRadiusAlert()
+                    }
+                }
+            }
+        }
     }
 
     private func handleLiveGpsUpdateV5(_ gps: GpsLocationState) {
@@ -1806,101 +1827,65 @@ final class MapViewModel: ObservableObject {
             LiveActivityBannerService.shared.updateStakeoutBanner(label: st.label, distanceMeters: dist, bearingDeg: brg)
         }
 
-        // 2. Live Track Recording
-        if trackSession.isRecording && !trackSession.isPaused {
-            let last = trackSession.points.last
-            let moved = last.map {
-                GeoMath.distanceMeters(GeoPoint(latitude: $0.latitude, longitude: $0.longitude), userGeo)
-            } ?? 999.0
-            if moved >= 2.0 {
-                trackSession.points.append(TrackPoint(
-                    latitude: lat,
-                    longitude: lon,
-                    altitude: gps.altitudeMeters,
-                    accuracyMeters: gps.accuracyMeters,
-                    speedMps: nil,
-                    timestamp: Date()
-                ))
-                LiveActivityBannerService.shared.updateTrackBanner(
-                    pointCount: trackSession.points.count,
-                    distanceMeters: trackSession.totalDistanceMeters,
-                    elevGain: trackSession.elevationGainMeters
-                )
-            }
-        }
-
-        // 3. Live Geofencing / Hazard Zone evaluation
+        // 2. Live Unsafe Radius evaluation + immediate TTS & vibration on entry
         if !hazardZones.isEmpty {
+            let prev = geofenceAlert
             let alert = GeofenceHazardEngine.evaluate(userGeo: userGeo, zones: hazardZones, layers: kmlLayers)
-            if alert != geofenceAlert {
+            if alert != prev {
+                if prev?.isInside == true && alert?.isInside != true {
+                    unsafeRadiusMuted = false
+                }
                 geofenceAlert = alert
-                if alert != nil {
-                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                if let a = alert, a.isInside, prev?.isInside != true, !unsafeRadiusMuted {
+                    LiveActivityBannerService.shared.triggerUnsafeRadiusAlert()
                 }
             }
         } else if geofenceAlert != nil {
             geofenceAlert = nil
+            unsafeRadiusMuted = false
         }
     }
 
-    // Track Controls
-    func startOrResumeTrack() {
-        locationManager.requestPermissionAndStart()
-        if !trackSession.isRecording {
-            trackSession = TrackSession(isRecording: true, isPaused: false, autoPauseEnabled: trackSession.autoPauseEnabled)
-        } else {
-            trackSession.isRecording = true
-            trackSession.isPaused = false
+    // Long-Press Drag-to-Move Pin (Auto-save immediately)
+    func movePlacemarkOnPdf(_ pm: UserPlacemark, to newPage: PagePoint) {
+        guard let map = activeMap else { return }
+        var updated = pm
+        updated.pageX = newPage.x
+        updated.pageY = newPage.y
+        if map.transform.isGeoreferenced, let geo = map.transform.pageToGeo(x: newPage.x, y: newPage.y) {
+            updated.latitude = geo.latitude
+            updated.longitude = geo.longitude
         }
-        showToast("Perekaman jejak GPS aktif")
+        persistMovedPlacemark(updated)
     }
 
-    func pauseTrack() {
-        trackSession.isPaused = true
-        showToast("Perekaman jejak dijeda")
+    func movePlacemarkOnOsm(_ pm: UserPlacemark, to newGeo: GeoPoint) {
+        var updated = pm
+        updated.latitude = newGeo.latitude
+        updated.longitude = newGeo.longitude
+        persistMovedPlacemark(updated)
     }
 
-    func resetTrack() {
-        let ap = trackSession.autoPauseEnabled
-        trackSession = TrackSession(autoPauseEnabled: ap)
-        LiveActivityBannerService.shared.clearTrackBanner()
-        showToast("Jejak direset")
-    }
-
-    func setTrackAutoPause(_ enabled: Bool) {
-        trackSession.autoPauseEnabled = enabled
-    }
-
-    func exportTrack(asGpx: Bool) {
-        guard trackSession.points.count >= 2 else {
-            showToast("Minimal 2 titik track untuk ekspor")
-            return
+    private func persistMovedPlacemark(_ updated: UserPlacemark) {
+        repo.upsertPlacemark(updated)
+        placemarks = repo.listPlacemarks(for: updated.mapId)
+        if selectedPlacemark?.id == updated.id {
+            selectedPlacemark = updated
         }
-        let dir = FileManager.default.temporaryDirectory
-        let safe = trackSession.name.replacingOccurrences(of: " ", with: "_")
-        let url = dir.appendingPathComponent(asGpx ? "\(safe).gpx" : "\(safe).kml")
-        do {
-            if asGpx {
-                try TrackExporter.exportGpx(session: trackSession, to: url)
-            } else {
-                try TrackExporter.exportKml(session: trackSession, to: url)
-            }
-            pendingExport = PendingExportPayload(url: url, destination: .otherPlatforms)
-        } catch {
-            showToast("Gagal ekspor jejak: \(error.localizedDescription)")
-        }
+        scheduleHandoffBroadcast()
+        showToast("Posisi pin diperbarui")
     }
 
-    // Geofence Controls
+    // Radius Tidak Aman Controls
     func addCircularHazardZoneAtCurrentFocus(name: String, kind: HazardZoneKind, radiusMeters: Double) {
         let center = gpsState.geoPoint ?? crosshairGeo ?? activeMap?.transform.centerGeo() ?? GeoPoint(latitude: -2.55, longitude: 118.0)
         hazardZones.append(HazardZone(name: name, kind: kind, center: center, radiusMeters: radiusMeters))
-        showToast("Zona bahaya '\(name)' (\(Int(radiusMeters))m) aktif")
+        showToast("Radius tidak aman '\(name)' (\(Int(radiusMeters)) m) aktif")
     }
 
     func addLayerHazardZone(layer: KmlLayerRecord, kind: HazardZoneKind) {
         hazardZones.append(HazardZone(name: layer.name, kind: kind, sourceLayerId: layer.id))
-        showToast("Layer '\(layer.name)' ditandai sebagai Zona Bahaya")
+        showToast("Layer '\(layer.name)' ditandai tidak aman")
     }
 
     func toggleHazardZone(id: String) {
@@ -1910,39 +1895,6 @@ final class MapViewModel: ObservableObject {
 
     func deleteHazardZone(id: String) {
         hazardZones.removeAll { $0.id == id }
-    }
-
-    // Offline Tile Caching
-    func refreshOfflineCacheSize() {
-        Task.detached(priority: .utility) {
-            let bytes = OsmTileManager.shared.getCacheSizeBytes()
-            await MainActor.run { [weak self] in
-                self?.offlineCacheSizeMb = Double(bytes) / (1024.0 * 1024.0)
-            }
-        }
-    }
-
-    func downloadOfflineTiles(style: OsmBasemapStyle, minZoom: Int, maxZoom: Int) {
-        let center = currentCrosshairOrCenterGeo()
-        Task {
-            let count = await OsmTileManager.shared.downloadRegionTiles(
-                style: style,
-                center: center,
-                minZoom: minZoom,
-                maxZoom: maxZoom
-            ) { [weak self] prog in
-                self?.offlineCacheProgress = prog
-            }
-            refreshOfflineCacheSize()
-            showToast("\(count) tile offline (\(style.label)) tersimpan untuk area pit!")
-        }
-    }
-
-    func clearOfflineTileCache() {
-        OsmTileManager.shared.clearCache()
-        offlineCacheSizeMb = 0
-        offlineCacheProgress = nil
-        showToast("Cache tile offline dibersihkan")
     }
 
     // LiDAR Result -> Placemark
@@ -1994,7 +1946,7 @@ final class MapViewModel: ObservableObject {
     // iPad Pro 3D Drillhole CSV Importer
     func importDrillholeDataset(collarURL: URL, surveyURL: URL?, assayURL: URL?, gradeHint: String) {
         guard isIPadDevice, let map = activeMap else {
-            showToast("3D Drillhole Viewer khusus AMM Maps iPad Pro GIS.")
+            showToast("3D Drillhole Viewer khusus AMM Maps iPad.")
             return
         }
         busyMessage = "Memproses Drillhole 3D (Collar/Survey/Assay)..."

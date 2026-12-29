@@ -21,8 +21,8 @@ targets:
       base:
         PRODUCT_NAME: AMMMaps
         PRODUCT_BUNDLE_IDENTIFIER: com.geofield.maps
-        MARKETING_VERSION: "5.0.0"
-        CURRENT_PROJECT_VERSION: "500"
+        MARKETING_VERSION: "5.1.0"
+        CURRENT_PROJECT_VERSION: "510"
         INFOPLIST_FILE: AMMMaps/App/Info.plist
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"

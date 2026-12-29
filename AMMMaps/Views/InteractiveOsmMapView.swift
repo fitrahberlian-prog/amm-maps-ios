@@ -30,6 +30,7 @@ struct InteractiveOsmMapView: View {
     var onDigitizeTapGeo: ((GeoPoint) -> Void)? = nil
     var onDigitizedFeatureTapped: ((DigitizedFeature) -> Void)? = nil
     var onZoomChanged: ((Double) -> Void)? = nil
+    var onPlacemarkMoved: ((UserPlacemark, GeoPoint) -> Void)? = nil
 
     @ObservedObject private var tileManager = OsmTileManager.shared
 
@@ -40,6 +41,8 @@ struct InteractiveOsmMapView: View {
     @State private var pinchStartZoom: Double? = nil
     @State private var canvasSize: CGSize = .zero
     @State private var didInitialize = false
+    @State private var draggingPlacemark: UserPlacemark? = nil
+    @State private var dragPinScreenPos: CGPoint? = nil
 
     private let minZoom: Double = 3.0
 
@@ -315,14 +318,20 @@ struct InteractiveOsmMapView: View {
 
         for pm in placemarks {
             if let src = pm.sourceLayerId, hiddenLayerIds.contains(src) { continue }
-            let sp = geoToScreen(GeoPoint(latitude: pm.latitude, longitude: pm.longitude), size: size)
+            let origSp = geoToScreen(GeoPoint(latitude: pm.latitude, longitude: pm.longitude), size: size)
+            let isDraggingThis = (draggingPlacemark?.id == pm.id && dragPinScreenPos != nil)
+            let sp = isDraggingThis ? dragPinScreenPos! : origSp
             guard sp.x >= -60, sp.x <= size.width + 60, sp.y >= -60, sp.y <= size.height + 60 else { continue }
 
-            let isSelected = (pm.id == selectedPlacemarkId)
+            let isSelected = (pm.id == selectedPlacemarkId) || isDraggingThis
             let sym = AvenzaSymbolCatalog.byId(pm.symbolId)
             let iconBaseHeight: CGFloat = isSelected ? 42 : 34
 
-            if isSelected {
+            if isDraggingThis {
+                let ring = Path(ellipseIn: CGRect(x: sp.x - 18, y: sp.y - 18, width: 36, height: 36))
+                context.fill(ring, with: .color(Color(hex: 0x10B981, alpha: 0.30)))
+                context.stroke(ring, with: .color(Color(hex: 0x10B981)), lineWidth: 2.2)
+            } else if isSelected {
                 let halo = Path(ellipseIn: CGRect(x: sp.x - 16, y: sp.y - 16, width: 32, height: 32))
                 context.fill(halo, with: .color(AMMTheme.amberAccent.opacity(0.32)))
                 context.stroke(halo, with: .color(AMMTheme.amberAccent), lineWidth: 2)
@@ -547,6 +556,7 @@ struct InteractiveOsmMapView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { value in
+                guard draggingPlacemark == nil else { return }
                 if dragStartWorldCenter == nil {
                     dragStartWorldCenter = ProjectionMath.latLonToWorldPixel(lat: centerLat, lon: centerLon, zoom: zoom)
                 }
@@ -561,6 +571,7 @@ struct InteractiveOsmMapView: View {
                 onCrosshairChanged(newGeo)
             }
             .onEnded { _ in
+                guard draggingPlacemark == nil else { return }
                 dragStartWorldCenter = nil
             }
     }
@@ -657,9 +668,40 @@ struct InteractiveOsmMapView: View {
     }
 
     private var longPressGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.5)
+        LongPressGesture(minimumDuration: 0.45)
             .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard toolMode == .normal else { return }
+                if case .second(true, let drag?) = value {
+                    if draggingPlacemark == nil {
+                        let hiddenLayerIds = Set(kmlLayers.filter { !$0.isVisible }.map { $0.id })
+                        var bestPm: UserPlacemark? = nil
+                        var bestDist: CGFloat = 38.0
+                        for pm in placemarks {
+                            if let src = pm.sourceLayerId, hiddenLayerIds.contains(src) { continue }
+                            let sp = geoToScreen(GeoPoint(latitude: pm.latitude, longitude: pm.longitude), size: canvasSize)
+                            let d = hypot(sp.x - drag.startLocation.x, sp.y - drag.startLocation.y)
+                            if d < bestDist { bestDist = d; bestPm = pm }
+                        }
+                        if let hit = bestPm {
+                            draggingPlacemark = hit
+                            dragPinScreenPos = drag.location
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        }
+                    } else {
+                        dragPinScreenPos = drag.location
+                    }
+                }
+            }
             .onEnded { value in
+                if let pm = draggingPlacemark, let pos = dragPinScreenPos {
+                    draggingPlacemark = nil
+                    dragPinScreenPos = nil
+                    onPlacemarkMoved?(pm, screenToGeo(pos, size: canvasSize))
+                    return
+                }
+                draggingPlacemark = nil
+                dragPinScreenPos = nil
                 if case .second(true, let drag) = value {
                     let loc = drag?.location ?? CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
                     onLongPressGeo(screenToGeo(loc, size: canvasSize))

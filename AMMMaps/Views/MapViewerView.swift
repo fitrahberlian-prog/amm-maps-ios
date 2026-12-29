@@ -33,9 +33,7 @@ struct MapViewerView: View {
     @State private var showHandoffImportPicker = false
     @State private var showArStakeout = false
     @State private var showLidarScanner = false
-    @State private var showTrackSheet = false
     @State private var showGeofenceSheet = false
-    @State private var showOfflineCacheSheet = false
     @State private var dismissedCompassAlert = false
     @State private var zoomCommand: MapZoomCommand? = nil
     @State private var latestCrosshairPagePoint = PagePoint(x: 0.5, y: 0.5)
@@ -86,6 +84,9 @@ struct MapViewerView: View {
                     onZoomChanged: { z in
                         viewModel.currentZoomLevel = z
                         viewModel.scheduleHandoffBroadcast()
+                    },
+                    onPlacemarkMoved: { pm, newGeo in
+                        viewModel.movePlacemarkOnOsm(pm, to: newGeo)
                     }
                 )
                 .ignoresSafeArea()
@@ -136,6 +137,9 @@ struct MapViewerView: View {
                     onZoomChanged: { z in
                         viewModel.currentZoomLevel = z
                         viewModel.scheduleHandoffBroadcast()
+                    },
+                    onPlacemarkMoved: { pm, newPage in
+                        viewModel.movePlacemarkOnPdf(pm, to: newPage)
                     }
                 )
                 .ignoresSafeArea()
@@ -157,26 +161,42 @@ struct MapViewerView: View {
                 .padding(.bottom, 10)
 
                 if let alert = viewModel.geofenceAlert {
-                    Button {
-                        showGeofenceSheet = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundColor(.white)
-                            Text(alert.isInside
-                                 ? "BAHAYA! MASUK ZONA \(alert.zoneName.uppercased())"
-                                 : "PERINGATAN: \(Int(alert.distanceToEdgeMeters))m dari \(alert.zoneName)")
-                                .font(.caption.weight(.heavy))
-                                .foregroundColor(.white)
-                                .lineLimit(2)
-                            Spacer()
+                    HStack(spacing: 8) {
+                        Button {
+                            showGeofenceSheet = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.white)
+                                Text(alert.isInside
+                                     ? "ZONA TIDAK AMAN: \(alert.zoneName.uppercased())"
+                                     : "\(Int(alert.distanceToEdgeMeters)) m dari \(alert.zoneName)")
+                                    .font(.caption.weight(.heavy))
+                                    .foregroundColor(.white)
+                                    .lineLimit(2)
+                                Spacer()
+                            }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(Color(hex: 0xB91C1C, alpha: 0.94))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .buttonStyle(.plain)
+
+                        if alert.isInside {
+                            Button {
+                                viewModel.toggleUnsafeRadiusMute()
+                            } label: {
+                                Text(viewModel.unsafeRadiusMuted ? "Bunyikan" : "Bisukan")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.32))
+                                    .clipShape(Capsule())
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Color(hex: 0xB91C1C, alpha: 0.94))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
                 }
@@ -186,24 +206,16 @@ struct MapViewerView: View {
                     .padding(.bottom, 8)
             }
         }
-        // MARK: - v5.0 Apple Hardware & Field Pro Sheets
+        // MARK: - v5.1 Apple Hardware & Unsafe Radius Sheets
         .fullScreenCover(isPresented: $showArStakeout) {
             ARStakeoutOverlaySheet(viewModel: viewModel, isDark: isDark)
         }
         .fullScreenCover(isPresented: $showLidarScanner) {
             LidarSlopeStockpileSheet(viewModel: viewModel, isDark: isDark)
         }
-        .sheet(isPresented: $showTrackSheet) {
-            TrackRecorderSheet(viewModel: viewModel, isDark: isDark)
-                .presentationDetents([.medium, .large])
-        }
         .sheet(isPresented: $showGeofenceSheet) {
-            GeofenceHazardSheet(viewModel: viewModel, isDark: isDark)
+            UnsafeRadiusSheet(viewModel: viewModel, isDark: isDark)
                 .presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showOfflineCacheSheet) {
-            OfflineTileCacheSheet(viewModel: viewModel, isDark: isDark)
-                .presentationDetents([.medium])
         }
         // MARK: - Sheets & Dialogs
         .sheet(isPresented: $showVectorPicker) {
@@ -497,13 +509,13 @@ struct MapViewerView: View {
                     Button {
                         showLocationSourceSheet = true
                     } label: {
-                        Label("Sumber Lokasi (GPS HP)", systemImage: "antenna.radiowaves.left.and.right")
+                        Label("Sumber Lokasi", systemImage: "antenna.radiowaves.left.and.right")
                     }
 
                     Button {
                         showHandoffSheet = true
                     } label: {
-                        Label("Continuity Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")
+                        Label("Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")
                     }
 
                     Divider()
@@ -511,37 +523,25 @@ struct MapViewerView: View {
                     Button {
                         showArStakeout = true
                     } label: {
-                        Label("AR Stakeout & Pin Kamera", systemImage: "arkit")
+                        Label("AR Stakeout", systemImage: "arkit")
                     }
 
                     Button {
                         showLidarScanner = true
                     } label: {
-                        Label("LiDAR Slope & Volume Stockpile", systemImage: "cube.transparent")
-                    }
-
-                    Button {
-                        showTrackSheet = true
-                    } label: {
-                        Label("Rekam Jejak & Profil Elevasi", systemImage: "figure.walk")
+                        Label("LiDAR Slope & Volume", systemImage: "cube.transparent")
                     }
 
                     Button {
                         showGeofenceSheet = true
                     } label: {
-                        Label("Geofencing & Zona Bahaya (\(viewModel.hazardZones.filter(\.isEnabled).count))", systemImage: "exclamationmark.triangle.fill")
-                    }
-
-                    Button {
-                        showOfflineCacheSheet = true
-                    } label: {
-                        Label("Simpan Peta Offline (Tile Cache)", systemImage: "arrow.down.circle")
+                        Label("Tambah Radius Tidak Aman", systemImage: "exclamationmark.triangle.fill")
                     }
 
                     Divider()
 
                     if map.isOsmMap {
-                        Menu("Basemap OSM") {
+                        Menu("Peta Dasar") {
                             ForEach(OsmBasemapStyle.allCases, id: \.self) { style in
                                 Button {
                                     viewModel.setOsmBasemapStyle(style)
@@ -560,7 +560,7 @@ struct MapViewerView: View {
                         viewModel.toggleMapLabels()
                     } label: {
                         Label(
-                            viewModel.showMapLabels ? "Sembunyikan Label Peta" : "Tampilkan Label Peta",
+                            viewModel.showMapLabels ? "Sembunyikan Label" : "Tampilkan Label",
                             systemImage: viewModel.showMapLabels ? "tag.slash" : "tag.fill"
                         )
                     }
@@ -568,7 +568,7 @@ struct MapViewerView: View {
                     Button {
                         showThemeSheet = true
                     } label: {
-                        Label("Tema Tampilan (\(viewModel.themeMode.label))", systemImage: "circle.lefthalf.filled")
+                        Label("Tema Tampilan", systemImage: "circle.lefthalf.filled")
                     }
 
                     if !map.isOsmMap {
@@ -582,7 +582,7 @@ struct MapViewerView: View {
                     Button {
                         showMapInfoSheet = true
                     } label: {
-                        Label("Info & Georeferensi Peta", systemImage: "info.circle")
+                        Label("Info Peta", systemImage: "info.circle")
                     }
 
                     Button {
@@ -595,7 +595,7 @@ struct MapViewerView: View {
                         Button {
                             viewModel.beginManualCalibration()
                         } label: {
-                            Label("Kalibrasi Manual 2-Titik", systemImage: "viewfinder")
+                            Label("Kalibrasi 2-Titik", systemImage: "viewfinder")
                         }
                     }
 
@@ -604,7 +604,7 @@ struct MapViewerView: View {
                     Button {
                         showAboutSheet = true
                     } label: {
-                        Label("Tentang AMM Maps", systemImage: "building.2")
+                        Label("Tentang Aplikasi", systemImage: "building.2")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -615,11 +615,7 @@ struct MapViewerView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(AMMTheme.headerBackground(isDark: isDark).opacity(0.95))
-                    .shadow(color: .black.opacity(0.28), radius: 5, x: 0, y: 2)
-            )
+            .ammLiquidGlass(cornerRadius: 16, isDark: true, tint: AMMTheme.headerBackground(isDark: isDark))
 
             // Live Coordinate, UTM Zone, GPS & Calibrated Elevation HUD Strip
             VStack(spacing: 4) {
@@ -737,11 +733,11 @@ struct MapViewerView: View {
 
     private var headerSubtitle: String {
         if map.isOsmMap {
-            return "Peta Dasar: \(viewModel.osmBasemapStyle.label) (OpenStreetMap)"
+            return viewModel.osmBasemapStyle.label
         } else if map.transform.isGeoreferenced {
             return map.transform.crsName
         } else {
-            return "Non-Georef • Tekan ⋯ untuk kalibrasi 2-Titik"
+            return "Non-Georef"
         }
     }
 
@@ -769,7 +765,7 @@ struct MapViewerView: View {
         return "Elev -- m"
     }
 
-    // MARK: - Right-Side Circular FAB Stack
+    // MARK: - Right-Side Liquid Glass FAB Stack
 
     private var rightFabCluster: some View {
         VStack(spacing: 8) {
@@ -807,7 +803,7 @@ struct MapViewerView: View {
                     } else {
                         viewModel.measurePoints = []
                         viewModel.toolMode = .measureDistance
-                        viewModel.showToast("Ketuk titik-titik pada peta untuk mengukur jarak")
+                        viewModel.showToast("Ketuk titik pada peta untuk ukur jarak")
                     }
                 }
             )
@@ -832,7 +828,7 @@ struct MapViewerView: View {
                 bg: isDark ? Color(hex: 0x1E293B) : .white,
                 action: { zoomCommand = MapZoomCommand(action: .reset) }
             )
-            .accessibilityLabel("Zoom Out ke Seluruh Peta")
+            .accessibilityLabel("Zoom Out Peta")
         }
     }
 
@@ -841,16 +837,12 @@ struct MapViewerView: View {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(tint)
-                .frame(width: 42, height: 42)
-                .background(
-                    Circle()
-                        .fill(bg.opacity(0.95))
-                        .shadow(color: .black.opacity(0.26), radius: 5, x: 0, y: 2)
-                )
+                .frame(width: 44, height: 44)
+                .ammLiquidGlassCircle(isDark: isDark, tint: bg == .white ? nil : bg)
         }
     }
 
-    // MARK: - Bottom Overlay (Stakeout HUD + Tool Mode Panel + 5-Action Pill Bar)
+    // MARK: - Bottom Overlay (Stakeout HUD + Tool Mode Panel + Liquid Glass 5-Action Pill Bar)
 
     private var bottomOverlay: some View {
         VStack(spacing: 8) {
@@ -861,6 +853,7 @@ struct MapViewerView: View {
                     usingGpsOrigin: viewModel.gpsState.geoPoint != nil,
                     utmZonePref: viewModel.selectedUtmZone,
                     isDark: isDark,
+                    headingDeg: viewModel.gpsState.bearing,
                     onFocus: { viewModel.focusOnStakeoutTarget() },
                     onSavePoint: { viewModel.saveStakeoutAsPlacemark() },
                     onEditTarget: { showStakeoutSheet = true },
@@ -872,7 +865,7 @@ struct MapViewerView: View {
                 activeToolPanel
             }
 
-            // 5-Action Bottom Pill Bar (matches Android MapViewerScreen 1:1)
+            // 5-Action Bottom Liquid Glass Pill Bar
             HStack(spacing: 4) {
                 bottomPillButton(
                     icon: "mappin.and.ellipse",
@@ -920,15 +913,7 @@ struct MapViewerView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AMMTheme.surface(isDark: isDark).opacity(0.96))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(AMMTheme.outline(isDark: isDark).opacity(0.45), lineWidth: 1)
-                    )
-                    .shadow(color: .black.opacity(0.25), radius: 8, x: 0, y: 3)
-            )
+            .ammLiquidGlass(cornerRadius: 22, isDark: isDark)
         }
     }
 

@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>5.0.0</string>
+	<string>5.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>500</string>
+	<string>510</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>whatsapp</string>
@@ -54,19 +54,19 @@
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
-		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>AMM Maps membutuhkan akses GPS untuk menampilkan posisi lapangan, menghitung koordinat UTM Indonesia, merekam jejak, geofencing bahaya, dan navigasi Stakeout XY.</string>
+	<string>AMM Maps membutuhkan akses GPS untuk posisi lapangan, koordinat UTM, radius tidak aman, dan Stakeout XY.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>AMM Maps membutuhkan akses kamera untuk foto titik survei ber-watermark, AR Stakeout, dan pemindaian LiDAR bench/stockpile.</string>
+	<string>AMM Maps membutuhkan akses kamera untuk foto lapangan, AR Stakeout, dan LiDAR.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>AMM Maps membutuhkan akses galeri untuk melampirkan foto lapangan pada titik survei dan mengekspornya ke KMZ.</string>
+	<string>AMM Maps membutuhkan akses galeri untuk melampirkan foto pada titik peta.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>AMM Maps menyimpan foto lapangan ke galeri foto perangkat.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>AMM Maps menggunakan sensor barometer perangkat untuk kalibrasi elevasi (mdpl) yang lebih presisi bersama GPS.</string>
+	<string>AMM Maps menggunakan sensor orientasi dan barometer untuk kompas, Bullseye Stakeout, dan elevasi.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

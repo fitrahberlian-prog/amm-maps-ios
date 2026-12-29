@@ -1,14 +1,16 @@
+import AudioToolbox
+import AVFoundation
 import Foundation
+import UIKit
 import UserNotifications
 
-/// Unsigned-sideload-safe Lock Screen & Notification live status updater for active Stakeout & Track recording.
-/// Uses local UNUserNotificationCenter silent-updating Lock Screen banners (zero Widget Extension signing overhead!).
+/// Lock Screen live status banner for active Stakeout + Repeating Indonesian TTS & Long Vibration for Unsafe Radius.
 final class LiveActivityBannerService {
     static let shared = LiveActivityBannerService()
     private let stakeoutNotifId = "com.geofield.maps.live.stakeout"
-    private let trackNotifId = "com.geofield.maps.live.track"
     private var lastUpdateAt: Date = .distantPast
     private var permissionRequested = false
+    private let speechSynthesizer = AVSpeechSynthesizer()
 
     private init() {}
 
@@ -40,25 +42,31 @@ final class LiveActivityBannerService {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [stakeoutNotifId])
     }
 
-    func updateTrackBanner(pointCount: Int, distanceMeters: Double, elevGain: Double) {
-        let now = Date()
-        guard now.timeIntervalSince(lastUpdateAt) >= 6.0 else { return }
-        lastUpdateAt = now
-        requestPermissionIfNeeded()
+    /// Triggers long vibration burst + Indonesian TTS: "Anda berada di zona tidak aman".
+    func triggerUnsafeRadiusAlert() {
+        DispatchQueue.main.async {
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+                AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            }
 
-        let content = UNMutableNotificationContent()
-        content.title = "🛰️ AMM Maps — Merekam Jejak"
-        let distStr = distanceMeters < 1000
-            ? String(format: "%.0f m", distanceMeters)
-            : String(format: "%.2f km", distanceMeters / 1000.0)
-        content.body = String(format: "Jarak %@ • +%.0fm elev • %d titik", distStr, elevGain, pointCount)
-        content.interruptionLevel = .passive
-
-        let req = UNNotificationRequest(identifier: trackNotifId, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+            if self.speechSynthesizer.isSpeaking {
+                self.speechSynthesizer.stopSpeaking(at: .immediate)
+            }
+            let utterance = AVSpeechUtterance(string: "Anda berada di zona tidak aman")
+            utterance.voice = AVSpeechSynthesisVoice(language: "id-ID")
+            utterance.rate = 0.50
+            utterance.volume = 1.0
+            self.speechSynthesizer.speak(utterance)
+        }
     }
 
-    func clearTrackBanner() {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [trackNotifId])
+    func stopUnsafeRadiusSpeech() {
+        DispatchQueue.main.async {
+            if self.speechSynthesizer.isSpeaking {
+                self.speechSynthesizer.stopSpeaking(at: .immediate)
+            }
+        }
     }
 }

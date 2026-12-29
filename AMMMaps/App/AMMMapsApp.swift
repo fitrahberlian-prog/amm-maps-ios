@@ -1,8 +1,21 @@
 import SwiftUI
 import UIKit
 
+final class AMMAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            return .landscape
+        }
+        return .allButUpsideDown
+    }
+}
+
 @main
 struct AMMMapsApp: App {
+    @UIApplicationDelegateAdaptor(AMMAppDelegate.self) private var appDelegate
     @StateObject private var viewModel = MapViewModel()
 
     var body: some Scene {

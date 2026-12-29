@@ -12,10 +12,10 @@ enum FieldFormTemplate: String, CaseIterable, Identifiable, Codable {
 
     var label: String {
         switch self {
-        case .gradeControl: return "Grade Control (Ore)"
-        case .geoteknik: return "Geoteknik & Lereng"
-        case .safetyHse: return "Safety / HSE Hazard"
-        case .pitSurvey: return "Pit Survey & Patok"
+        case .gradeControl: return "Grade Control"
+        case .geoteknik: return "Geoteknik"
+        case .safetyHse: return "Safety HSE"
+        case .pitSurvey: return "Pit Survey"
         }
     }
 
@@ -23,8 +23,8 @@ enum FieldFormTemplate: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .gradeControl: return "Grade"
         case .geoteknik: return "Geoteknik"
-        case .safetyHse: return "Safety HSE"
-        case .pitSurvey: return "Pit Survey"
+        case .safetyHse: return "Safety"
+        case .pitSurvey: return "Survey"
         }
     }
 
@@ -51,114 +51,12 @@ enum FieldTemplateCatalog {
     static let surveyPointTypes = ["Crest", "Toe", "Ramp / Jalan", "Bench RL", "Patok IUP", "Original Ground", "Progress Pit"]
 }
 
-// MARK: - 2. Track Recording & Elevation Profile
-
-struct TrackPoint: Identifiable, Codable, Equatable {
-    var id: String = UUID().uuidString
-    let latitude: Double
-    let longitude: Double
-    let altitude: Double?
-    let accuracyMeters: Double?
-    let speedMps: Double?
-    let timestamp: Date
-}
-
-struct TrackSession: Identifiable, Equatable {
-    var id: String = UUID().uuidString
-    var name: String = {
-        let df = DateFormatter()
-        df.dateFormat = "ddMM_HHmm"
-        return "Track_\(df.string(from: Date()))"
-    }()
-    var isRecording: Bool = false
-    var isPaused: Bool = false
-    var autoPauseEnabled: Bool = true
-    var isAutoPausedNow: Bool = false
-    var startedAt: Date = Date()
-    var points: [TrackPoint] = []
-
-    var totalDistanceMeters: Double {
-        guard points.count >= 2 else { return 0 }
-        var total = 0.0
-        for i in 1..<points.count {
-            total += GeoMath.distanceMeters(
-                GeoPoint(latitude: points[i - 1].latitude, longitude: points[i - 1].longitude),
-                GeoPoint(latitude: points[i].latitude, longitude: points[i].longitude)
-            )
-        }
-        return total
-    }
-
-    var elevationGainMeters: Double {
-        var gain = 0.0
-        var prev: Double? = nil
-        for p in points {
-            guard let a = p.altitude else { continue }
-            if let pr = prev, a - pr > 0.6 { gain += (a - pr) }
-            prev = a
-        }
-        return gain
-    }
-
-    var elevationLossMeters: Double {
-        var loss = 0.0
-        var prev: Double? = nil
-        for p in points {
-            guard let a = p.altitude else { continue }
-            if let pr = prev, pr - a > 0.6 { loss += (pr - a) }
-            prev = a
-        }
-        return loss
-    }
-
-    var minElevation: Double? { points.compactMap(\.altitude).min() }
-    var maxElevation: Double? { points.compactMap(\.altitude).max() }
-}
-
-enum TrackExporter {
-    static func exportGpx(session: TrackSession, to url: URL) throws {
-        let iso = ISO8601DateFormatter()
-        var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        xml += "<gpx version=\"1.1\" creator=\"AMM Maps v5.0.0 - PT Antareja Mahada Makmur\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n"
-        xml += "  <metadata><name>\(escapeXml(session.name))</name><time>\(iso.string(from: session.startedAt))</time></metadata>\n"
-        xml += "  <trk>\n    <name>\(escapeXml(session.name))</name>\n    <trkseg>\n"
-        for p in session.points {
-            xml += String(format: "      <trkpt lat=\"%.7f\" lon=\"%.7f\">", p.latitude, p.longitude)
-            if let a = p.altitude { xml += String(format: "<ele>%.2f</ele>", a) }
-            xml += "<time>\(iso.string(from: p.timestamp))</time></trkpt>\n"
-        }
-        xml += "    </trkseg>\n  </trk>\n</gpx>\n"
-        try xml.write(to: url, atomically: true, encoding: .utf8)
-    }
-
-    static func exportKml(session: TrackSession, to url: URL) throws {
-        var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        xml += "<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document>\n"
-        xml += "  <name>\(escapeXml(session.name))</name>\n"
-        xml += "  <Style id=\"ammTrack\"><LineStyle><color>ff16a34a</color><width>4</width></LineStyle></Style>\n"
-        xml += "  <Placemark><name>\(escapeXml(session.name))</name><styleUrl>#ammTrack</styleUrl>\n"
-        xml += "    <LineString><tessellate>1</tessellate><coordinates>\n"
-        for p in session.points {
-            xml += String(format: "      %.7f,%.7f,%.2f\n", p.longitude, p.latitude, p.altitude ?? 0.0)
-        }
-        xml += "    </coordinates></LineString></Placemark>\n</Document></kml>\n"
-        try xml.write(to: url, atomically: true, encoding: .utf8)
-    }
-
-    private static func escapeXml(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
-}
-
-// MARK: - 3. Geofencing & Blasting / Hazard Zone Engine
+// MARK: - 2. Radius Tidak Aman Engine
 
 enum HazardZoneKind: String, CaseIterable, Identifiable, Codable {
-    case blasting = "Radius Blasting"
-    case iupBoundary = "Batas IUP / Terlarang"
-    case criticalSlope = "Lereng Kritis / Longsor"
+    case crackedSlope = "Lereng Retak"
+    case blasting = "Zona Blasting"
+    case iupBoundary = "Batas Terlarang"
 
     var id: String { rawValue }
     var label: String { rawValue }
@@ -167,12 +65,12 @@ enum HazardZoneKind: String, CaseIterable, Identifiable, Codable {
 struct HazardZone: Identifiable, Equatable {
     var id: String = UUID().uuidString
     var name: String
-    var kind: HazardZoneKind = .blasting
+    var kind: HazardZoneKind = .crackedSlope
     var isEnabled: Bool = true
     var center: GeoPoint? = nil
     var radiusMeters: Double = 300.0
     var sourceLayerId: String? = nil
-    var bufferWarningMeters: Double = 35.0
+    var bufferWarningMeters: Double = 25.0
 }
 
 struct GeofenceAlertState: Equatable {
@@ -287,10 +185,4 @@ enum GeofenceHazardEngine {
         }
         return minD
     }
-}
-
-struct OfflineCacheProgress: Equatable {
-    var isRunning: Bool = false
-    var done: Int = 0
-    var total: Int = 0
 }

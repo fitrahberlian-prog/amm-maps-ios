@@ -1,10 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Full QGIS-class Split-Pane GIS Studio for iPadOS (AMM Maps v4.0.0 Super App).
-/// Features: Top Pro Ribbon, collapsible Left Layer Tree / Placemarks / Digitizing drawer,
+/// Split-Pane GIS Workspace for iPadOS (AMM Maps v5.1 — Landscape).
+/// Features: Top Ribbon, collapsible Left Layer Tree / Placemarks / Digitizing drawer,
 /// full-resolution GeoPDF/GeoTIFF/OSM canvas with live vector digitizing, collapsible Right
-/// Attribute Table & 3D/Properties inspector, Bottom QGIS status bar, Apple Continuity Handoff,
+/// Attribute Table & 3D/Properties inspector, Bottom status bar, Apple Continuity Handoff,
 /// and strict Android-only RTK GNSS policy (Red pop-up on iOS/iPadOS).
 struct IPadQgisWorkspaceView: View {
     @ObservedObject var viewModel: MapViewModel
@@ -36,9 +36,7 @@ struct IPadQgisWorkspaceView: View {
     @State private var showPrintReportSheet = false
     @State private var showArStakeoutSheet = false
     @State private var showLidarSheet = false
-    @State private var showTrackSheet = false
     @State private var showGeofenceSheet = false
-    @State private var showOfflineCacheSheet = false
     @State private var dismissedCompassAlert = false
 
     @State private var zoomCommand: MapZoomCommand? = nil
@@ -62,9 +60,7 @@ struct IPadQgisWorkspaceView: View {
                 onOpenPrintReport: { showPrintReportSheet = true },
                 onOpenArStakeout: { showArStakeoutSheet = true },
                 onOpenLidar: { showLidarSheet = true },
-                onOpenTrack: { showTrackSheet = true },
                 onOpenGeofence: { showGeofenceSheet = true },
-                onOpenOfflineCache: { showOfflineCacheSheet = true },
                 onOpenStakeout: { showStakeoutSheet = true },
                 onOpenHandoff: { showHandoffSheet = true },
                 onOpenLocationSource: { showLocationSourceSheet = true },
@@ -154,9 +150,7 @@ struct IPadQgisWorkspaceView: View {
             showPrintReportSheet: $showPrintReportSheet,
             showArStakeoutSheet: $showArStakeoutSheet,
             showLidarSheet: $showLidarSheet,
-            showTrackSheet: $showTrackSheet,
-            showGeofenceSheet: $showGeofenceSheet,
-            showOfflineCacheSheet: $showOfflineCacheSheet
+            showGeofenceSheet: $showGeofenceSheet
         ))
     }
 
@@ -169,26 +163,45 @@ struct IPadQgisWorkspaceView: View {
             // Top Floating Banners & Active Tool HUD
             VStack(spacing: 8) {
                 if let alert = viewModel.geofenceAlert {
-                    Button {
-                        showGeofenceSheet = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundColor(.white)
-                            Text(alert.isInside
-                                 ? "BAHAYA! MASUK ZONA \(alert.zoneName.uppercased()) (\(alert.kind.label))"
-                                 : "PERINGATAN: \(Int(alert.distanceToEdgeMeters))m dari \(alert.zoneName)")
-                                .font(.caption.weight(.heavy))
-                                .foregroundColor(.white)
-                            Spacer()
+                    HStack(spacing: 8) {
+                        Button {
+                            showGeofenceSheet = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.white)
+                                Text(alert.isInside
+                                     ? "ANDA BERADA DI ZONA TIDAK AMAN: \(alert.zoneName.uppercased())"
+                                     : "PERINGATAN: \(Int(alert.distanceToEdgeMeters))m dari \(alert.zoneName)")
+                                    .font(.caption.weight(.heavy))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                            }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(Color(hex: 0xB91C1C, alpha: 0.94))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .frame(maxWidth: 620)
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button {
+                            viewModel.toggleUnsafeRadiusMute()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: viewModel.unsafeRadiusMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                    .font(.caption2.weight(.bold))
+                                Text(viewModel.unsafeRadiusMuted ? "Bunyikan" : "Bisukan")
+                                    .font(.caption2.weight(.bold))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.28))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Color(hex: 0xB91C1C, alpha: 0.94))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .frame(maxWidth: 660)
                 }
 
                 if let banner = viewModel.handoffBannerMessage {
@@ -230,6 +243,7 @@ struct IPadQgisWorkspaceView: View {
                             originGeo: viewModel.gpsState.geoPoint ?? viewModel.crosshairGeo,
                             usingGpsOrigin: viewModel.gpsState.geoPoint != nil,
                             utmZonePref: viewModel.selectedUtmZone,
+                            headingDeg: viewModel.gpsState.bearing,
                             isDark: isDark,
                             onFocus: { viewModel.focusOnStakeoutTarget() },
                             onSavePoint: { viewModel.saveStakeoutAsPlacemark() },
@@ -292,6 +306,9 @@ struct IPadQgisWorkspaceView: View {
                 onZoomChanged: { z in
                     viewModel.currentZoomLevel = z
                     viewModel.scheduleHandoffBroadcast()
+                },
+                onPlacemarkMoved: { pm, newGeo in
+                    viewModel.movePlacemarkOnOsm(pm, to: newGeo)
                 }
             )
         } else {
@@ -343,6 +360,9 @@ struct IPadQgisWorkspaceView: View {
                 onZoomChanged: { z in
                     viewModel.currentZoomLevel = z
                     viewModel.scheduleHandoffBroadcast()
+                },
+                onPlacemarkMoved: { pm, newGeo, newPp in
+                    viewModel.movePlacemarkOnPdf(pm, to: newGeo, pagePoint: newPp)
                 }
             )
         }
@@ -415,7 +435,7 @@ struct IPadQgisWorkspaceView: View {
     }
 }
 
-// MARK: - Top QGIS Pro Ribbon
+// MARK: - Top Ribbon
 
 private struct IPadQgisTopRibbon: View {
     @ObservedObject var viewModel: MapViewModel
@@ -435,9 +455,7 @@ private struct IPadQgisTopRibbon: View {
     let onOpenPrintReport: () -> Void
     let onOpenArStakeout: () -> Void
     let onOpenLidar: () -> Void
-    let onOpenTrack: () -> Void
     let onOpenGeofence: () -> Void
-    let onOpenOfflineCache: () -> Void
     let onOpenStakeout: () -> Void
     let onOpenHandoff: () -> Void
     let onOpenLocationSource: () -> Void
@@ -508,9 +526,9 @@ private struct IPadQgisTopRibbon: View {
     }
 
     private var mapTypeLabel: String {
-        if map.isOsmMap { return "QGIS Studio • \(viewModel.osmBasemapStyle.label)" }
-        if map.isRasterTiff { return "GeoTIFF Raster • \(map.transform.crsName)" }
-        return map.transform.isGeoreferenced ? "GeoPDF • \(map.transform.crsName)" : "PDF Non-Georef"
+        if map.isOsmMap { return viewModel.osmBasemapStyle.label }
+        if map.isRasterTiff { return "GeoTIFF • \(map.transform.crsName)" }
+        return map.transform.isGeoreferenced ? "GeoPDF • \(map.transform.crsName)" : "PDF"
     }
 
     private var digitizeToolGroup: some View {
@@ -579,10 +597,10 @@ private struct IPadQgisTopRibbon: View {
         HStack(spacing: 5) {
             Menu {
                 Button(action: onImportVector) {
-                    Label("Impor Vektor / Mining 3D (00T, BMF, STR, DTM, MDL, GPKG, SHP, CSV, DXF, KMZ)", systemImage: "cube.transparent")
+                    Label("Impor Vektor & 3D (00T, BMF, STR, DTM, MDL, GPKG, SHP, CSV, DXF, KMZ)", systemImage: "cube.transparent")
                 }
                 Button(action: onImportRaster) {
-                    Label("Buka Raster Baru (GeoTIFF .tif / ERDAS .ecw Auto-Convert / GeoPDF)", systemImage: "photo.on.rectangle.angled")
+                    Label("Buka Raster (GeoTIFF, ECW, GeoPDF)", systemImage: "photo.on.rectangle.angled")
                 }
                 Divider()
                 Button(action: onOpenQgisProject) {
@@ -592,7 +610,7 @@ private struct IPadQgisTopRibbon: View {
                 HStack(spacing: 5) {
                     Image(systemName: "doc.badge.plus")
                         .font(.system(size: 13, weight: .bold))
-                    Text("Impor GIS")
+                    Text("Impor")
                         .font(.caption.weight(.bold))
                 }
                 .foregroundColor(.white)
@@ -604,42 +622,42 @@ private struct IPadQgisTopRibbon: View {
 
             Menu {
                 Button(action: onOpenCrossSection) {
-                    Label("Cross-Section (Penampang Melintang 2D/3D)", systemImage: "waveform.path.ecg")
+                    Label("Cross-Section", systemImage: "waveform.path.ecg")
                 }
                 Button(action: onOpenCutFill) {
-                    Label("Kalkulator Volume Cut & Fill (2 Permukaan)", systemImage: "scalemass.fill")
+                    Label("Volume Cut & Fill", systemImage: "scalemass.fill")
                 }
                 Button(action: onOpenDrillhole) {
-                    Label("3D Drillhole Viewer (Collar/Survey/Assay CSV)", systemImage: "cylinder.split.1x2.fill")
+                    Label("3D Drillhole", systemImage: "cylinder.split.1x2.fill")
                 }
                 Button(action: onOpenPrintReport) {
-                    Label("Layout Composer Laporan PDF PT AMM", systemImage: "printer.fill")
+                    Label("Cetak Laporan PDF", systemImage: "printer.fill")
                 }
                 Divider()
                 Button {
                     viewModel.toggleVertexSnapping()
                 } label: {
-                    Label(viewModel.vertexSnappingEnabled ? "Apple Pencil Vertex Snapping: ON" : "Apple Pencil Vertex Snapping: OFF",
+                    Label(viewModel.vertexSnappingEnabled ? "Vertex Snapping: Aktif" : "Vertex Snapping: Nonaktif",
                           systemImage: "magnet")
                 }
                 Button {
                     viewModel.toggleFreehandSketch()
                 } label: {
-                    Label(viewModel.freehandSketchEnabled ? "Sketsa Geologi Freehand: ON" : "Sketsa Geologi Freehand: OFF",
+                    Label(viewModel.freehandSketchEnabled ? "Sketsa Freehand: Aktif" : "Sketsa Freehand: Nonaktif",
                           systemImage: "pencil.tip.crop.circle")
                 }
                 Divider()
                 Button(action: onOpenArStakeout) {
-                    Label("AR Stakeout & Pin Kamera", systemImage: "arkit")
+                    Label("AR Stakeout", systemImage: "arkit")
                 }
                 Button(action: onOpenLidar) {
-                    Label("LiDAR Bench Slope & Volume Stockpile", systemImage: "cube.transparent")
+                    Label("LiDAR Slope & Volume", systemImage: "cube.transparent")
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "wand.and.stars")
+                    Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 12, weight: .bold))
-                    Text("Studio Pro")
+                    Text("Alat Analisis")
                         .font(.caption2.weight(.bold))
                 }
                 .foregroundColor(.white)
@@ -714,34 +732,28 @@ private struct IPadQgisTopRibbon: View {
 
             Menu {
                 Button(action: onOpenLocationSource) {
-                    Label("Sumber Lokasi (GPS iPad)", systemImage: "antenna.radiowaves.left.and.right")
-                }
-                Button(action: onOpenTrack) {
-                    Label("Rekam Jejak & Profil Elevasi", systemImage: "figure.walk")
+                    Label("Sumber Lokasi", systemImage: "antenna.radiowaves.left.and.right")
                 }
                 Button(action: onOpenGeofence) {
-                    Label("Geofencing & Zona Bahaya (\(viewModel.hazardZones.filter(\.isEnabled).count))", systemImage: "exclamationmark.triangle.fill")
-                }
-                Button(action: onOpenOfflineCache) {
-                    Label("Simpan Peta Offline (Tile Cache)", systemImage: "arrow.down.circle")
+                    Label("Tambah Radius Tidak Aman", systemImage: "exclamationmark.triangle.fill")
                 }
                 Divider()
                 Button(action: onOpenQgisProject) {
-                    Label("Buka Proyek QGIS (.qgs / .qgz)", systemImage: "folder.badge.gearshape")
+                    Label("Buka Proyek QGIS", systemImage: "folder.badge.gearshape")
                 }
                 if map.isRasterTiff {
                     Button(action: onOpenTerrainAnalysis) {
-                        Label("Analisis Terrain (Hillshade & Kontur)", systemImage: "mountain.2.fill")
+                        Label("Analisis Terrain", systemImage: "mountain.2.fill")
                     }
                 }
                 Button {
                     viewModel.toggleMapLabels()
                 } label: {
-                    Label(viewModel.showMapLabels ? "Sembunyikan Label Peta" : "Tampilkan Label Peta",
+                    Label(viewModel.showMapLabels ? "Sembunyikan Label" : "Tampilkan Label",
                           systemImage: viewModel.showMapLabels ? "tag.slash" : "tag.fill")
                 }
                 if map.isOsmMap {
-                    Menu("Basemap OSM") {
+                    Menu("Peta Dasar") {
                         ForEach(OsmBasemapStyle.allCases, id: \.self) { style in
                             Button {
                                 viewModel.setOsmBasemapStyle(style)
@@ -756,32 +768,32 @@ private struct IPadQgisTopRibbon: View {
                     }
                 }
                 Button(action: onOpenCompass) {
-                    Label("Kompas & Kalibrasi", systemImage: "safari")
+                    Label("Kompas", systemImage: "safari")
                 }
                 Button(action: onOpenElevation) {
-                    Label("Kalibrasi Elevasi / Barometer", systemImage: "mountain.2.fill")
+                    Label("Elevasi & Barometer", systemImage: "mountain.2.fill")
                 }
                 Button(action: onOpenTheme) {
-                    Label("Tema Tampilan (\(viewModel.themeMode.label))", systemImage: "circle.lefthalf.filled")
+                    Label("Tema Tampilan", systemImage: "circle.lefthalf.filled")
                 }
                 if !map.isOsmMap {
                     Button {
                         viewModel.shareActivePdfMap()
                     } label: {
-                        Label(map.isRasterTiff ? "Bagikan Peta GeoTIFF" : "Bagikan Peta PDF", systemImage: "square.and.arrow.up")
+                        Label(map.isRasterTiff ? "Bagikan GeoTIFF" : "Bagikan PDF", systemImage: "square.and.arrow.up")
                     }
                     Button {
                         viewModel.beginManualCalibration()
                     } label: {
-                        Label("Kalibrasi Manual 2-Titik", systemImage: "viewfinder")
+                        Label("Kalibrasi 2-Titik", systemImage: "viewfinder")
                     }
                 }
                 Button(action: onOpenMapInfo) {
-                    Label("Info & Georeferensi Peta", systemImage: "info.circle")
+                    Label("Info Peta", systemImage: "info.circle")
                 }
                 Divider()
                 Button(action: onOpenAbout) {
-                    Label("Tentang AMM Maps v5.0", systemImage: "building.2")
+                    Label("Tentang Aplikasi", systemImage: "building.2")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -1997,9 +2009,7 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
     @Binding var showPrintReportSheet: Bool
     @Binding var showArStakeoutSheet: Bool
     @Binding var showLidarSheet: Bool
-    @Binding var showTrackSheet: Bool
     @Binding var showGeofenceSheet: Bool
-    @Binding var showOfflineCacheSheet: Bool
 
     func body(content: Content) -> some View {
         content
@@ -2023,17 +2033,9 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
             .fullScreenCover(isPresented: $showLidarSheet) {
                 LidarSlopeStockpileSheet(viewModel: viewModel, isDark: isDark)
             }
-            .sheet(isPresented: $showTrackSheet) {
-                TrackRecorderSheet(viewModel: viewModel, isDark: isDark)
-                    .presentationDetents([.medium, .large])
-            }
             .sheet(isPresented: $showGeofenceSheet) {
-                GeofenceHazardSheet(viewModel: viewModel, isDark: isDark)
+                UnsafeRadiusSheet(viewModel: viewModel, isDark: isDark)
                     .presentationDetents([.medium, .large])
-            }
-            .sheet(isPresented: $showOfflineCacheSheet) {
-                OfflineTileCacheSheet(viewModel: viewModel, isDark: isDark)
-                    .presentationDetents([.medium])
             }
     }
 }

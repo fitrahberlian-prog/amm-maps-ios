@@ -78,7 +78,7 @@ enum KmlExporter {
         s += "<kml xmlns=\"http://www.opengis.net/kml/2.2\" xmlns:gx=\"http://www.google.com/kml/ext/2.2\">\n"
         s += "  <Document>\n"
         s += "    <name>\(escapeXml(documentName))</name>\n"
-        s += "    <description>Diekspor dari AMM Maps iOS v3.0 (Developer: Fitra Berlian - PT Antareja Mahada Makmur)</description>\n"
+        s += "    <description>Diekspor dari AMM Maps v\(AMMAppVersion.short) (Developer: Fitra Berlian - PT Antareja Mahada Makmur)</description>\n"
         s += "    <Schema id=\"schema0\" name=\"schema0\">\n"
         s += "      <SimpleField name=\"Description\" type=\"string\"/>\n"
         s += "      <SimpleField name=\"Grade\" type=\"string\"><displayName>Grade</displayName></SimpleField>\n"

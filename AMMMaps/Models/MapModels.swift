@@ -40,9 +40,9 @@ enum OsmBasemapStyle: String, CaseIterable, Codable {
 
     var label: String {
         switch self {
-        case .osmStandard: return "OSM Standar"
-        case .openTopo: return "OpenTopoMap"
-        case .esriSatellite: return "Satelit Esri"
+        case .osmStandard: return "OSM"
+        case .openTopo: return "Topo"
+        case .esriSatellite: return "Satelit Bing"
         }
     }
 
@@ -50,7 +50,7 @@ enum OsmBasemapStyle: String, CaseIterable, Codable {
         switch self {
         case .osmStandard: return 19
         case .openTopo: return 17
-        case .esriSatellite: return 18
+        case .esriSatellite: return 19
         }
     }
 
@@ -62,8 +62,23 @@ enum OsmBasemapStyle: String, CaseIterable, Codable {
             let sub = ["a", "b", "c"][abs(x + y) % 3]
             return URL(string: "https://\(sub).tile.opentopomap.org/\(z)/\(x)/\(y).png")
         case .esriSatellite:
-            return URL(string: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/\(z)/\(y)/\(x)")
+            let server = (x + y) & 3
+            let qk = Self.bingQuadKey(z: z, x: x, y: y)
+            return URL(string: "https://ecn.t\(server).tiles.virtualearth.net/tiles/a\(qk).jpeg?g=14880")
         }
+    }
+
+    static func bingQuadKey(z: Int, x: Int, y: Int) -> String {
+        var key = ""
+        if z <= 0 { return "0" }
+        for i in stride(from: z, through: 1, by: -1) {
+            var digit = 0
+            let mask = 1 << (i - 1)
+            if (x & mask) != 0 { digit += 1 }
+            if (y & mask) != 0 { digit += 2 }
+            key.append(String(digit))
+        }
+        return key
     }
 
     var next: OsmBasemapStyle {

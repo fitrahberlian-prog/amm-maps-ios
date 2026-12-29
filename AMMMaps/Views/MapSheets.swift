@@ -22,6 +22,7 @@ struct PlacemarkEditorSheet: View {
     @State private var showSymbolPicker = false
     @State private var showCamera = false
     @State private var showGallery = false
+    @State private var showZoomPhoto = false
     @State private var coordError: String? = nil
     @State private var fieldTemplate: FieldFormTemplate = .gradeControl
 
@@ -68,7 +69,7 @@ struct PlacemarkEditorSheet: View {
                     }
 
                     // Avenza Symbol Picker
-                    fieldGroup("Simbol Avenza (Kompatibel Avenza Maps iOS)") {
+                    fieldGroup("Simbol Avenza") {
                         HStack(spacing: 10) {
                             AvenzaSymbolImageView(symbolId: draft.symbolId, size: 36)
                                 .padding(6)
@@ -255,6 +256,7 @@ struct PlacemarkEditorSheet: View {
                                     .frame(height: 160)
                                     .frame(maxWidth: .infinity)
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    .onTapGesture { showZoomPhoto = true }
 
                                 Button {
                                     draft.photoPath = nil
@@ -265,6 +267,9 @@ struct PlacemarkEditorSheet: View {
                                         .shadow(radius: 4)
                                 }
                                 .padding(8)
+                            }
+                            .fullScreenCover(isPresented: $showZoomPhoto) {
+                                FullscreenPhotoZoomSheet(image: img, title: draft.title.isEmpty ? "Foto Lapangan" : draft.title)
                             }
                         }
                     }
@@ -555,6 +560,8 @@ struct PlacemarkDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    @State private var showZoomPhoto = false
+    @State private var savedPhotoNote: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -632,12 +639,43 @@ struct PlacemarkDetailSheet: View {
                     }
 
                     if let path = placemark.photoPath, let img = UIImage(contentsOfFile: path) {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(maxHeight: 220)
-                            .frame(maxWidth: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        VStack(spacing: 8) {
+                            ZStack(alignment: .bottomTrailing) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(maxHeight: 220)
+                                    .frame(maxWidth: .infinity)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    .onTapGesture { showZoomPhoto = true }
+
+                                Text("Ketuk perbesar")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.black.opacity(0.65))
+                                    .clipShape(Capsule())
+                                    .padding(8)
+                            }
+                            Button {
+                                PhotoLibrarySaver.save(img) { ok in
+                                    savedPhotoNote = ok ? "Foto tersimpan ke Galeri" : "Gagal menyimpan foto"
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                                        savedPhotoNote = nil
+                                    }
+                                }
+                            } label: {
+                                Label(savedPhotoNote ?? "Simpan Foto ke Galeri", systemImage: "square.and.arrow.down")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .fullScreenCover(isPresented: $showZoomPhoto) {
+                            FullscreenPhotoZoomSheet(image: img, title: placemark.title)
+                        }
                     }
 
                     // Action Buttons
@@ -1073,8 +1111,8 @@ struct ElevationCalibrationSheet: View {
                         }
 
                         Text(gps.isBarometerSupported
-                             ? "Sensor Barometer iPhone aktif & otomatis dikalibrasi oleh GPS."
-                             : "Perangkat tidak memiliki sensor barometer; menggunakan elevasi GPS langsung.")
+                             ? "Sensor Barometer: Tersedia"
+                             : "Sensor Barometer: Tidak tersedia")
                             .font(.caption2)
                             .foregroundColor(AMMTheme.accent(isDark: isDark))
                     }

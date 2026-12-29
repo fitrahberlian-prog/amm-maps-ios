@@ -31,7 +31,7 @@ enum PdfMapReportComposer {
         let pageRect = CGRect(origin: .zero, size: pageSize)
 
         let meta: [String: Any] = [
-            kCGPDFContextCreator as String: "AMM Maps Pro iPad v5.0.0",
+            kCGPDFContextCreator as String: "AMM Maps v\(AMMAppVersion.short)",
             kCGPDFContextAuthor as String: options.surveyorName,
             kCGPDFContextTitle as String: options.reportTitle
         ]
@@ -201,7 +201,7 @@ enum PdfMapReportComposer {
             }
 
             // Footer
-            ("Dicetak otomatis oleh AMM Maps Pro iPad v5.0.0 — PT Antareja Mahada Makmur" as NSString).draw(
+            ("Dicetak oleh AMM Maps v\(AMMAppVersion.short) — PT Antareja Mahada Makmur" as NSString).draw(
                 at: CGPoint(x: margin, y: pageSize.height - margin - 14),
                 withAttributes: [.font: UIFont.italicSystemFont(ofSize: 8.5), .foregroundColor: UIColor.gray]
             )
