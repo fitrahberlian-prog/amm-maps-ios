@@ -81,7 +81,7 @@ enum GeoTiffTerrainAnalyzer {
         // Render into 16-bit grayscale buffer so 16-bit DEMs preserve full elevation precision
         var gray16 = [UInt16](repeating: 0, count: w * h)
         let colorSpace = CGColorSpaceCreateDeviceGray()
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Host.rawValue)
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
         guard let ctx = CGContext(
             data: &gray16,
             width: w,
