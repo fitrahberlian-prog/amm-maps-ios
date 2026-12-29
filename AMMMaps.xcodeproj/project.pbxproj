@@ -53,6 +53,16 @@
 		41A100060000000000000006 /* GeoTiffTerrainAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100060000000000000006 /* GeoTiffTerrainAnalyzer.swift */; };
 		41A100070000000000000007 /* QgisProjectParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100070000000000000007 /* QgisProjectParser.swift */; };
 		41A100080000000000000008 /* Mining3DSceneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100080000000000000008 /* Mining3DSceneView.swift */; };
+		45CCC08371AAA6F101980727 /* FieldProV5Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4916E0A90862D17E712599E6 /* FieldProV5Models.swift */; };
+		D693E3CCEEF34B3B0D10FB67 /* PhotoWatermarkService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46CF0F731D721774BB34318E /* PhotoWatermarkService.swift */; };
+		B6611C4B43D8135F70AD2515 /* LiveActivityBannerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5731CBD1792C1B269379D34D /* LiveActivityBannerService.swift */; };
+		4FA593A2E39D8FAA8BB09A75 /* PdfMapReportComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74DDDE64BD40C601DD524A5 /* PdfMapReportComposer.swift */; };
+		984761A719FDD4632A8F0F8A /* CrossSectionAndCutFillEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E3B3BD178C20A20DFD90037 /* CrossSectionAndCutFillEngine.swift */; };
+		DD846C632DFA3D8D2C24694C /* DrillholeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16DBF68655FA5341B7A3D120 /* DrillholeParser.swift */; };
+		922A3340F4EDF37EB903AE9C /* FieldProV5Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2A63BCAD211ACA29E41FB0 /* FieldProV5Sheets.swift */; };
+		F90CDEE045313556E4AD4DCA /* ARStakeoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FFA9E77DC1E8FB4F6A4AEF6 /* ARStakeoutView.swift */; };
+		B8CE60EC551C33B1CCD0B329 /* LidarSlopeStockpileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD3A0420B2D1B1E78433D64F /* LidarSlopeStockpileView.swift */; };
+		5F0D63CF19F204501EC63676 /* IPadEngineeringStudioSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFBE92012409104F881C2FC /* IPadEngineeringStudioSheets.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -104,6 +114,16 @@
 		41B100060000000000000006 /* GeoTiffTerrainAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoTiffTerrainAnalyzer.swift; sourceTree = "<group>"; };
 		41B100070000000000000007 /* QgisProjectParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QgisProjectParser.swift; sourceTree = "<group>"; };
 		41B100080000000000000008 /* Mining3DSceneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mining3DSceneView.swift; sourceTree = "<group>"; };
+		4916E0A90862D17E712599E6 /* FieldProV5Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FieldProV5Models.swift; sourceTree = "<group>"; };
+		46CF0F731D721774BB34318E /* PhotoWatermarkService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoWatermarkService.swift; sourceTree = "<group>"; };
+		5731CBD1792C1B269379D34D /* LiveActivityBannerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityBannerService.swift; sourceTree = "<group>"; };
+		A74DDDE64BD40C601DD524A5 /* PdfMapReportComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfMapReportComposer.swift; sourceTree = "<group>"; };
+		7E3B3BD178C20A20DFD90037 /* CrossSectionAndCutFillEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrossSectionAndCutFillEngine.swift; sourceTree = "<group>"; };
+		16DBF68655FA5341B7A3D120 /* DrillholeParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrillholeParser.swift; sourceTree = "<group>"; };
+		6F2A63BCAD211ACA29E41FB0 /* FieldProV5Sheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FieldProV5Sheets.swift; sourceTree = "<group>"; };
+		5FFA9E77DC1E8FB4F6A4AEF6 /* ARStakeoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARStakeoutView.swift; sourceTree = "<group>"; };
+		BD3A0420B2D1B1E78433D64F /* LidarSlopeStockpileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LidarSlopeStockpileView.swift; sourceTree = "<group>"; };
+		6AFBE92012409104F881C2FC /* IPadEngineeringStudioSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadEngineeringStudioSheets.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -168,6 +188,7 @@
 		BF657CFE8769AAE6C0570C29 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				4916E0A90862D17E712599E6 /* FieldProV5Models.swift */,
 				1C2D85B75C647589740CAAD2 /* AvenzaSymbol.swift */,
 				686E5103D4E0F559B4B2C5E8 /* MapModels.swift */,
 				BE755BCB3055CD68356E7D37 /* QgisDigitizeModels.swift */,
@@ -189,6 +210,8 @@
 		9F2E65DB4140428A0B8FB0F1 /* Parsers */ = {
 			isa = PBXGroup;
 			children = (
+				7E3B3BD178C20A20DFD90037 /* CrossSectionAndCutFillEngine.swift */,
+				16DBF68655FA5341B7A3D120 /* DrillholeParser.swift */,
 				4CFD07964A995E3B3B343934 /* DxfParser.swift */,
 				27BDA3DFB04DEE945CD54586 /* KmlExporter.swift */,
 				AAD4CC8E73379DF86BD58419 /* KmlModels.swift */,
@@ -214,6 +237,9 @@
 		6EE67047A4B2648DDBB08231 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				46CF0F731D721774BB34318E /* PhotoWatermarkService.swift */,
+				5731CBD1792C1B269379D34D /* LiveActivityBannerService.swift */,
+				A74DDDE64BD40C601DD524A5 /* PdfMapReportComposer.swift */,
 				9213728094B269CD5829424A /* ElevationCalibrator.swift */,
 				44F890F9A8CE334F569F15AA /* LocationElevationManager.swift */,
 				D419D1CD1EA98508681A21D7 /* MapRepository.swift */,
@@ -227,6 +253,10 @@
 		58492F208780FA5EF3807E8F /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				6F2A63BCAD211ACA29E41FB0 /* FieldProV5Sheets.swift */,
+				5FFA9E77DC1E8FB4F6A4AEF6 /* ARStakeoutView.swift */,
+				BD3A0420B2D1B1E78433D64F /* LidarSlopeStockpileView.swift */,
+				6AFBE92012409104F881C2FC /* IPadEngineeringStudioSheets.swift */,
 				BD6AFCCB199A1F345CAF18DF /* CameraAndShareHelpers.swift */,
 				9FB87233DD5AF4BD9BB222F4 /* CompassAndThemeViews.swift */,
 				7F7F94168B98EC929693C0FF /* InteractiveGeoPdfCanvasView.swift */,
@@ -314,6 +344,16 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				45CCC08371AAA6F101980727 /* FieldProV5Models.swift in Sources */,
+				D693E3CCEEF34B3B0D10FB67 /* PhotoWatermarkService.swift in Sources */,
+				B6611C4B43D8135F70AD2515 /* LiveActivityBannerService.swift in Sources */,
+				4FA593A2E39D8FAA8BB09A75 /* PdfMapReportComposer.swift in Sources */,
+				984761A719FDD4632A8F0F8A /* CrossSectionAndCutFillEngine.swift in Sources */,
+				DD846C632DFA3D8D2C24694C /* DrillholeParser.swift in Sources */,
+				922A3340F4EDF37EB903AE9C /* FieldProV5Sheets.swift in Sources */,
+				F90CDEE045313556E4AD4DCA /* ARStakeoutView.swift in Sources */,
+				B8CE60EC551C33B1CCD0B329 /* LidarSlopeStockpileView.swift in Sources */,
+				5F0D63CF19F204501EC63676 /* IPadEngineeringStudioSheets.swift in Sources */,
 				21FF6C8E8DAE2AE8D4293C8B /* AMMMapsApp.swift in Sources */,
 				F620489B32049F994D205555 /* AvenzaSymbol.swift in Sources */,
 				AF093DABD3B7791A80B46DAA /* MapModels.swift in Sources */,

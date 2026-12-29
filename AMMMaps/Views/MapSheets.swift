@@ -23,6 +23,7 @@ struct PlacemarkEditorSheet: View {
     @State private var showCamera = false
     @State private var showGallery = false
     @State private var coordError: String? = nil
+    @State private var fieldTemplate: FieldFormTemplate = .gradeControl
 
     private let quickSymbolIds = [
         "red_pin", "blue_pin", "green_pin", "yellow_pin", "orange_pin",
@@ -34,6 +35,7 @@ struct PlacemarkEditorSheet: View {
         self.viewModel = viewModel
         self.isDark = isDark
         _draft = State(initialValue: initialDraft)
+        _fieldTemplate = State(initialValue: FieldFormTemplate.fromId(initialDraft.attributes["_template"]))
         let z = viewModel.effectiveUtmZone(for: GeoPoint(latitude: initialDraft.latitude, longitude: initialDraft.longitude))
         _editZone = State(initialValue: z.zone != nil ? z : IndonesiaUtmCatalog.byId("51S"))
     }
@@ -42,6 +44,23 @@ struct PlacemarkEditorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    // v5.0 Departmental Field Form Template Selector
+                    fieldGroup("Template Form Departemen") {
+                        Picker("Template", selection: $fieldTemplate) {
+                            ForEach(FieldFormTemplate.allCases) { tpl in
+                                Text(tpl.shortLabel).tag(tpl)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: fieldTemplate) { newTpl in
+                            draft.attributes["_template"] = newTpl.rawValue
+                            if draft.existingId == nil {
+                                draft.symbolId = newTpl.defaultSymbolId
+                                draft.colorHex = AvenzaSymbolCatalog.byId(newTpl.defaultSymbolId).fallbackColorHex
+                            }
+                        }
+                    }
+
                     // Title
                     fieldGroup("Nama Titik") {
                         TextField("Contoh: TP-01 / Patok Blok A", text: $draft.title)
@@ -98,25 +117,83 @@ struct PlacemarkEditorSheet: View {
                         }
                     }
 
-                    // Grade Ore Chips (SAP 1, SAP 2, SAP 3, Low grade)
-                    fieldGroup("Grade Ore") {
-                        chipRow(options: PlacemarkPresets.oreGrades, selected: draft.oreGrade) { chosen in
-                            draft.oreGrade = (draft.oreGrade == chosen) ? "" : chosen
+                    // Dynamic Departmental Template Fields
+                    switch fieldTemplate {
+                    case .gradeControl:
+                        fieldGroup("Grade Ore") {
+                            chipRow(options: PlacemarkPresets.oreGrades, selected: draft.oreGrade) { chosen in
+                                draft.oreGrade = (draft.oreGrade == chosen) ? "" : chosen
+                            }
+                        }
+                        fieldGroup("Selektivitas") {
+                            chipRow(options: PlacemarkPresets.miningMethods, selected: draft.miningMethod) { chosen in
+                                draft.miningMethod = (draft.miningMethod == chosen) ? "" : chosen
+                            }
+                        }
+                        fieldGroup("Nilai Assay") {
+                            TextField("Contoh: 1.85% Ni / 0.14% Co", text: $draft.assayValue)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    case .geoteknik:
+                        fieldGroup("Struktur Lereng (Dip & Dip Direction)") {
+                            HStack(spacing: 8) {
+                                TextField("Dip (°)", text: attrBinding("Dip")).textFieldStyle(.roundedBorder)
+                                TextField("Dip Dir (°)", text: attrBinding("Dip_Dir")).textFieldStyle(.roundedBorder)
+                            }
+                        }
+                        fieldGroup("Litologi") {
+                            chipRow(options: FieldTemplateCatalog.rockTypes, selected: draft.attributes["Litologi"] ?? "") { v in
+                                draft.attributes["Litologi"] = v
+                            }
+                        }
+                        fieldGroup("Kondisi Air Lereng") {
+                            chipRow(options: FieldTemplateCatalog.waterConditions, selected: draft.attributes["Kondisi_Air"] ?? "") { v in
+                                draft.attributes["Kondisi_Air"] = v
+                            }
+                        }
+                    case .safetyHse:
+                        fieldGroup("Tingkat Risiko Bahaya") {
+                            chipRow(options: FieldTemplateCatalog.riskLevels, selected: draft.attributes["Risiko"] ?? "Sedang") { v in
+                                draft.attributes["Risiko"] = v
+                            }
+                        }
+                        fieldGroup("Kategori Bahaya") {
+                            chipRow(options: FieldTemplateCatalog.hazardCategories, selected: draft.attributes["Kategori_Bahaya"] ?? "") { v in
+                                draft.attributes["Kategori_Bahaya"] = v
+                            }
+                        }
+                        fieldGroup("PIC / Penanggung Jawab") {
+                            TextField("Nama PIC Safety/Pengawas", text: attrBinding("PIC"))
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    case .pitSurvey:
+                        fieldGroup("Jenis Titik Survey") {
+                            chipRow(options: FieldTemplateCatalog.surveyPointTypes, selected: draft.attributes["Tipe_Survey"] ?? "") { v in
+                                draft.attributes["Tipe_Survey"] = v
+                            }
+                        }
+                        fieldGroup("Kode Patok / Target Bench RL") {
+                            TextField("Contoh: BM-12 / RL 145", text: attrBinding("Bench_RL"))
+                                .textFieldStyle(.roundedBorder)
                         }
                     }
 
-                    // Selektivitas Chips (Selective, Non Selective)
-                    fieldGroup("Selektivitas") {
-                        chipRow(options: PlacemarkPresets.miningMethods, selected: draft.miningMethod) { chosen in
-                            draft.miningMethod = (draft.miningMethod == chosen) ? "" : chosen
+                    // Auto-Watermark Survey Photo Toggle
+                    Toggle(isOn: Binding(
+                        get: { viewModel.autoWatermarkEnabled },
+                        set: { viewModel.setAutoWatermarkEnabled($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Auto-Watermark Foto Survey AMM")
+                                .font(.caption.weight(.bold))
+                            Text("Stempel UTM, RL, Kompas, Grade & Waktu otomatis di foto")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
                         }
                     }
-
-                    // Assay Value
-                    fieldGroup("Nilai Assay") {
-                        TextField("Contoh: 1.85% Ni / 0.14% Co", text: $draft.assayValue)
-                            .textFieldStyle(.roundedBorder)
-                    }
+                    .padding(10)
+                    .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.55))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
 
                     // Category
                     fieldGroup("Kategori") {
@@ -301,19 +378,26 @@ struct PlacemarkEditorSheet: View {
             }
             .sheet(isPresented: $showCamera) {
                 ImagePickerSheet(sourceType: .camera) { img in
-                    if let saved = viewModel.savePhotoForDraft(img) {
+                    if let saved = viewModel.savePhotoForDraft(img, for: draft) {
                         draft.photoPath = saved
                     }
                 }
             }
             .sheet(isPresented: $showGallery) {
                 ImagePickerSheet(sourceType: .photoLibrary) { img in
-                    if let saved = viewModel.savePhotoForDraft(img) {
+                    if let saved = viewModel.savePhotoForDraft(img, for: draft) {
                         draft.photoPath = saved
                     }
                 }
             }
         }
+    }
+
+    private func attrBinding(_ key: String) -> Binding<String> {
+        Binding(
+            get: { draft.attributes[key] ?? "" },
+            set: { draft.attributes[key] = $0 }
+        )
     }
 
     private func applyGeoToFields(_ geo: GeoPoint) {

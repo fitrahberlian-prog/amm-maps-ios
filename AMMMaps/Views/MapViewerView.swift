@@ -31,6 +31,11 @@ struct MapViewerView: View {
     @State private var showLocationSourceSheet = false
     @State private var showHandoffSheet = false
     @State private var showHandoffImportPicker = false
+    @State private var showArStakeout = false
+    @State private var showLidarScanner = false
+    @State private var showTrackSheet = false
+    @State private var showGeofenceSheet = false
+    @State private var showOfflineCacheSheet = false
     @State private var dismissedCompassAlert = false
     @State private var zoomCommand: MapZoomCommand? = nil
     @State private var latestCrosshairPagePoint = PagePoint(x: 0.5, y: 0.5)
@@ -151,10 +156,54 @@ struct MapViewerView: View {
                 .padding(.trailing, 10)
                 .padding(.bottom, 10)
 
+                if let alert = viewModel.geofenceAlert {
+                    Button {
+                        showGeofenceSheet = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundColor(.white)
+                            Text(alert.isInside
+                                 ? "BAHAYA! MASUK ZONA \(alert.zoneName.uppercased())"
+                                 : "PERINGATAN: \(Int(alert.distanceToEdgeMeters))m dari \(alert.zoneName)")
+                                .font(.caption.weight(.heavy))
+                                .foregroundColor(.white)
+                                .lineLimit(2)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Color(hex: 0xB91C1C, alpha: 0.94))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+                }
+
                 bottomOverlay
                     .padding(.horizontal, 10)
                     .padding(.bottom, 8)
             }
+        }
+        // MARK: - v5.0 Apple Hardware & Field Pro Sheets
+        .fullScreenCover(isPresented: $showArStakeout) {
+            ARStakeoutOverlaySheet(viewModel: viewModel, isDark: isDark)
+        }
+        .fullScreenCover(isPresented: $showLidarScanner) {
+            LidarSlopeStockpileSheet(viewModel: viewModel, isDark: isDark)
+        }
+        .sheet(isPresented: $showTrackSheet) {
+            TrackRecorderSheet(viewModel: viewModel, isDark: isDark)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showGeofenceSheet) {
+            GeofenceHazardSheet(viewModel: viewModel, isDark: isDark)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showOfflineCacheSheet) {
+            OfflineTileCacheSheet(viewModel: viewModel, isDark: isDark)
+                .presentationDetents([.medium])
         }
         // MARK: - Sheets & Dialogs
         .sheet(isPresented: $showVectorPicker) {
@@ -456,6 +505,40 @@ struct MapViewerView: View {
                     } label: {
                         Label("Continuity Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")
                     }
+
+                    Divider()
+
+                    Button {
+                        showArStakeout = true
+                    } label: {
+                        Label("AR Stakeout & Pin Kamera", systemImage: "arkit")
+                    }
+
+                    Button {
+                        showLidarScanner = true
+                    } label: {
+                        Label("LiDAR Slope & Volume Stockpile", systemImage: "cube.transparent")
+                    }
+
+                    Button {
+                        showTrackSheet = true
+                    } label: {
+                        Label("Rekam Jejak & Profil Elevasi", systemImage: "figure.walk")
+                    }
+
+                    Button {
+                        showGeofenceSheet = true
+                    } label: {
+                        Label("Geofencing & Zona Bahaya (\(viewModel.hazardZones.filter(\.isEnabled).count))", systemImage: "exclamationmark.triangle.fill")
+                    }
+
+                    Button {
+                        showOfflineCacheSheet = true
+                    } label: {
+                        Label("Simpan Peta Offline (Tile Cache)", systemImage: "arrow.down.circle")
+                    }
+
+                    Divider()
 
                     if map.isOsmMap {
                         Menu("Basemap OSM") {

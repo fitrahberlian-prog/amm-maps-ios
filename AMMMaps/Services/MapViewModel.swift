@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import PDFKit
 import SwiftUI
 import UIKit
 
@@ -82,6 +83,16 @@ final class MapViewModel: ObservableObject {
     @Published var pendingExport: PendingExportPayload? = nil
     @Published var handoffBannerMessage: String? = nil
 
+    // v5.0.0 Cross-Platform Field Pro + iPad Engineering Studio State
+    @Published var autoWatermarkEnabled: Bool = true
+    @Published var trackSession = TrackSession()
+    @Published var hazardZones: [HazardZone] = []
+    @Published var geofenceAlert: GeofenceAlertState? = nil
+    @Published var offlineCacheProgress: OfflineCacheProgress? = nil
+    @Published var offlineCacheSizeMb: Double = 0.0
+    @Published var vertexSnappingEnabled: Bool = true
+    @Published var freehandSketchEnabled: Bool = false
+
     let locationManager = LocationElevationManager()
     let handoffManager = HandoffManager.shared
     private let repo = MapRepository.shared
@@ -95,6 +106,7 @@ final class MapViewModel: ObservableObject {
         static let osmStyle = "amm_maps_osm_style"
         static let coordFormat = "amm_maps_coord_format"
         static let showMapLabels = "amm_maps_show_labels"
+        static let autoWatermark = "amm_maps_auto_watermark"
     }
 
     init() {
@@ -102,6 +114,9 @@ final class MapViewModel: ObservableObject {
         selectedUtmZone = IndonesiaUtmCatalog.byId(defaults.string(forKey: PrefKeys.utmZoneId))
         if defaults.object(forKey: PrefKeys.showMapLabels) != nil {
             showMapLabels = defaults.bool(forKey: PrefKeys.showMapLabels)
+        }
+        if defaults.object(forKey: PrefKeys.autoWatermark) != nil {
+            autoWatermarkEnabled = defaults.bool(forKey: PrefKeys.autoWatermark)
         }
         if let rawTheme = defaults.string(forKey: PrefKeys.themeMode),
            let parsedTheme = AppThemeMode(rawValue: rawTheme) {
@@ -119,11 +134,14 @@ final class MapViewModel: ObservableObject {
         locationManager.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] newState in
-                self?.gpsState = newState
+                guard let self else { return }
+                self.gpsState = newState
+                self.handleLiveGpsUpdateV5(newState)
             }
             .store(in: &cancellables)
 
         refreshMaps()
+        refreshOfflineCacheSize()
     }
 
     // MARK: - Computed Helpers
@@ -799,8 +817,34 @@ final class MapViewModel: ObservableObject {
         showToast("Titik '\(pm.title)' dihapus")
     }
 
-    func savePhotoForDraft(_ image: UIImage) -> String? {
-        repo.savePhotoImage(image)
+    func savePhotoForDraft(_ image: UIImage, for draftOverride: PlacemarkDraft? = nil) -> String? {
+        let finalImg: UIImage
+        if autoWatermarkEnabled, let d = draftOverride ?? editingDraft {
+            let tpl = FieldFormTemplate.fromId(d.attributes["_template"])
+            let extra = d.attributes
+                .filter { !$0.key.hasPrefix("_") }
+                .prefix(3)
+                .map { "\($0.key): \($0.value)" }
+                .joined(separator: " • ")
+            let info = PhotoWatermarkInfo(
+                title: d.title,
+                templateLabel: tpl.shortLabel,
+                latitude: d.latitude,
+                longitude: d.longitude,
+                altitudeMeters: d.altitude ?? gpsState.altitudeMeters,
+                utmZone: effectiveUtmZone(for: GeoPoint(latitude: d.latitude, longitude: d.longitude)),
+                azimuthDeg: gpsState.bearing,
+                oreGrade: d.oreGrade,
+                miningMethod: d.miningMethod,
+                assayValue: d.assayValue,
+                extraSummary: extra,
+                timestamp: Date()
+            )
+            finalImg = PhotoWatermarkService.stampSurveyWatermark(on: image, info: info)
+        } else {
+            finalImg = image
+        }
+        return repo.savePhotoImage(finalImg)
     }
 
     // MARK: - Stakeout XY
@@ -839,6 +883,7 @@ final class MapViewModel: ObservableObject {
 
     func clearStakeout() {
         stakeoutTarget = nil
+        LiveActivityBannerService.shared.clearStakeoutBanner()
         showToast("Stakeout selesai")
     }
 
@@ -1415,13 +1460,35 @@ final class MapViewModel: ObservableObject {
     }
 
     func appendDigitizeVertex(_ geo: GeoPoint) {
+        let resolved = snapToNearestVertexIfEnabled(geo)
         if toolMode == .digitizePoint {
-            digitizeDraftVertices = [geo]
+            digitizeDraftVertices = [resolved]
             finishDigitizingToEditor()
             return
         }
-        digitizeDraftVertices.append(geo)
+        digitizeDraftVertices.append(resolved)
         scheduleHandoffBroadcast()
+    }
+
+    func snapToNearestVertexIfEnabled(_ raw: GeoPoint, thresholdMeters: Double = 6.0) -> GeoPoint {
+        guard isIPadDevice && vertexSnappingEnabled else { return raw }
+        var best = raw
+        var bestDist = thresholdMeters
+        for pm in placemarks {
+            let p = GeoPoint(latitude: pm.latitude, longitude: pm.longitude, altitude: pm.altitude)
+            let d = GeoMath.distanceMeters(raw, p)
+            if d < bestDist { bestDist = d; best = p }
+        }
+        for df in digitizedFeatures {
+            for p in df.coordinates {
+                let d = GeoMath.distanceMeters(raw, p)
+                if d < bestDist { bestDist = d; best = p }
+            }
+        }
+        if best != raw {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        return best
     }
 
     func undoDigitizeVertex() {
@@ -1705,6 +1772,308 @@ final class MapViewModel: ObservableObject {
             showToast(isIPadDevice
                       ? "Format .\(ext) tidak didukung. Gunakan GeoPDF, TIFF, ECW, QGIS (.qgs/.qgz), GPKG, SHP, CSV, Vulcan (.00t/.bmf), Surpac (.str/.dtm/.mdl), DXF, KMZ, KML, atau GeoJSON."
                       : "Format .\(ext) tidak didukung di iPhone. Gunakan GeoPDF (.pdf), KMZ, KML, DXF, atau sesi .ammproj.")
+        }
+    }
+
+    // MARK: - v5.0.0 Field Pro + Apple Hardware + iPad Pro Engineering Studio
+
+    func setAutoWatermarkEnabled(_ enabled: Bool) {
+        autoWatermarkEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: PrefKeys.autoWatermark)
+    }
+
+    func toggleVertexSnapping() {
+        vertexSnappingEnabled.toggle()
+        showToast(vertexSnappingEnabled ? "Vertex Snapping Apple Pencil: AKTIF" : "Vertex Snapping: Nonaktif")
+    }
+
+    func toggleFreehandSketch() {
+        freehandSketchEnabled.toggle()
+        if freehandSketchEnabled && toolMode == .normal {
+            startDigitize(.polygon)
+        }
+        showToast(freehandSketchEnabled ? "Mode Sketsa Geologi Freehand (Apple Pencil) aktif" : "Mode Sketsa Freehand dimatikan")
+    }
+
+    private func handleLiveGpsUpdateV5(_ gps: GpsLocationState) {
+        guard gps.hasFix, let lat = gps.latitude, let lon = gps.longitude else { return }
+        let userGeo = GeoPoint(latitude: lat, longitude: lon, altitude: gps.altitudeMeters)
+
+        // 1. Live Lock Screen Banner for active Stakeout
+        if let st = stakeoutTarget {
+            let dist = GeoMath.distanceMeters(userGeo, st.geoPoint)
+            let brg = GeoMath.bearingDegrees(userGeo, st.geoPoint)
+            LiveActivityBannerService.shared.updateStakeoutBanner(label: st.label, distanceMeters: dist, bearingDeg: brg)
+        }
+
+        // 2. Live Track Recording
+        if trackSession.isRecording && !trackSession.isPaused {
+            let last = trackSession.points.last
+            let moved = last.map {
+                GeoMath.distanceMeters(GeoPoint(latitude: $0.latitude, longitude: $0.longitude), userGeo)
+            } ?? 999.0
+            if moved >= 2.0 {
+                trackSession.points.append(TrackPoint(
+                    latitude: lat,
+                    longitude: lon,
+                    altitude: gps.altitudeMeters,
+                    accuracyMeters: gps.accuracyMeters,
+                    speedMps: nil,
+                    timestamp: Date()
+                ))
+                LiveActivityBannerService.shared.updateTrackBanner(
+                    pointCount: trackSession.points.count,
+                    distanceMeters: trackSession.totalDistanceMeters,
+                    elevGain: trackSession.elevationGainMeters
+                )
+            }
+        }
+
+        // 3. Live Geofencing / Hazard Zone evaluation
+        if !hazardZones.isEmpty {
+            let alert = GeofenceHazardEngine.evaluate(userGeo: userGeo, zones: hazardZones, layers: kmlLayers)
+            if alert != geofenceAlert {
+                geofenceAlert = alert
+                if alert != nil {
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                }
+            }
+        } else if geofenceAlert != nil {
+            geofenceAlert = nil
+        }
+    }
+
+    // Track Controls
+    func startOrResumeTrack() {
+        locationManager.requestPermissionAndStart()
+        if !trackSession.isRecording {
+            trackSession = TrackSession(isRecording: true, isPaused: false, autoPauseEnabled: trackSession.autoPauseEnabled)
+        } else {
+            trackSession.isRecording = true
+            trackSession.isPaused = false
+        }
+        showToast("Perekaman jejak GPS aktif")
+    }
+
+    func pauseTrack() {
+        trackSession.isPaused = true
+        showToast("Perekaman jejak dijeda")
+    }
+
+    func resetTrack() {
+        let ap = trackSession.autoPauseEnabled
+        trackSession = TrackSession(autoPauseEnabled: ap)
+        LiveActivityBannerService.shared.clearTrackBanner()
+        showToast("Jejak direset")
+    }
+
+    func setTrackAutoPause(_ enabled: Bool) {
+        trackSession.autoPauseEnabled = enabled
+    }
+
+    func exportTrack(asGpx: Bool) {
+        guard trackSession.points.count >= 2 else {
+            showToast("Minimal 2 titik track untuk ekspor")
+            return
+        }
+        let dir = FileManager.default.temporaryDirectory
+        let safe = trackSession.name.replacingOccurrences(of: " ", with: "_")
+        let url = dir.appendingPathComponent(asGpx ? "\(safe).gpx" : "\(safe).kml")
+        do {
+            if asGpx {
+                try TrackExporter.exportGpx(session: trackSession, to: url)
+            } else {
+                try TrackExporter.exportKml(session: trackSession, to: url)
+            }
+            pendingExport = PendingExportPayload(url: url, destination: .otherPlatforms)
+        } catch {
+            showToast("Gagal ekspor jejak: \(error.localizedDescription)")
+        }
+    }
+
+    // Geofence Controls
+    func addCircularHazardZoneAtCurrentFocus(name: String, kind: HazardZoneKind, radiusMeters: Double) {
+        let center = gpsState.geoPoint ?? crosshairGeo ?? activeMap?.transform.centerGeo() ?? GeoPoint(latitude: -2.55, longitude: 118.0)
+        hazardZones.append(HazardZone(name: name, kind: kind, center: center, radiusMeters: radiusMeters))
+        showToast("Zona bahaya '\(name)' (\(Int(radiusMeters))m) aktif")
+    }
+
+    func addLayerHazardZone(layer: KmlLayerRecord, kind: HazardZoneKind) {
+        hazardZones.append(HazardZone(name: layer.name, kind: kind, sourceLayerId: layer.id))
+        showToast("Layer '\(layer.name)' ditandai sebagai Zona Bahaya")
+    }
+
+    func toggleHazardZone(id: String) {
+        guard let i = hazardZones.firstIndex(where: { $0.id == id }) else { return }
+        hazardZones[i].isEnabled.toggle()
+    }
+
+    func deleteHazardZone(id: String) {
+        hazardZones.removeAll { $0.id == id }
+    }
+
+    // Offline Tile Caching
+    func refreshOfflineCacheSize() {
+        Task.detached(priority: .utility) {
+            let bytes = OsmTileManager.shared.getCacheSizeBytes()
+            await MainActor.run { [weak self] in
+                self?.offlineCacheSizeMb = Double(bytes) / (1024.0 * 1024.0)
+            }
+        }
+    }
+
+    func downloadOfflineTiles(style: OsmBasemapStyle, minZoom: Int, maxZoom: Int) {
+        let center = currentCrosshairOrCenterGeo()
+        Task {
+            let count = await OsmTileManager.shared.downloadRegionTiles(
+                style: style,
+                center: center,
+                minZoom: minZoom,
+                maxZoom: maxZoom
+            ) { [weak self] prog in
+                self?.offlineCacheProgress = prog
+            }
+            refreshOfflineCacheSize()
+            showToast("\(count) tile offline (\(style.label)) tersimpan untuk area pit!")
+        }
+    }
+
+    func clearOfflineTileCache() {
+        OsmTileManager.shared.clearCache()
+        offlineCacheSizeMb = 0
+        offlineCacheProgress = nil
+        showToast("Cache tile offline dibersihkan")
+    }
+
+    // LiDAR Result -> Placemark
+    func openAddPlacemarkWithLidarSummary(_ summary: String) {
+        let geo = gpsState.geoPoint ?? crosshairGeo ?? activeMap?.transform.centerGeo() ?? GeoPoint(latitude: -2.55, longitude: 118.0)
+        editingDraft = PlacemarkDraft(
+            existingId: nil,
+            title: "Scan LiDAR #\(placemarks.count + 1)",
+            description: summary,
+            category: "Pit Survey",
+            colorHex: "#0284C7",
+            symbolId: "blue_pin",
+            attributes: ["_template": FieldFormTemplate.pitSurvey.rawValue, "LiDAR": summary],
+            latitude: geo.latitude,
+            longitude: geo.longitude,
+            altitude: gpsState.altitudeMeters,
+            pageX: nil,
+            pageY: nil,
+            gpsAccuracyMeters: gpsState.accuracyMeters,
+            photoPath: nil
+        )
+    }
+
+    // iPad Pro Cross-Section & Cut/Fill Helpers
+    func currentCrosshairOrCenterGeo() -> GeoPoint {
+        crosshairGeo ?? gpsState.geoPoint ?? activeMap?.transform.centerGeo() ?? GeoPoint(latitude: -2.55, longitude: 118.0)
+    }
+
+    func currentSectionLineEndpoints() -> (GeoPoint, GeoPoint)? {
+        if measurePoints.count >= 2, let a = measurePoints.first, let b = measurePoints.last {
+            return (a, b)
+        }
+        if digitizeDraftVertices.count >= 2, let a = digitizeDraftVertices.first, let b = digitizeDraftVertices.last {
+            return (a, b)
+        }
+        return nil
+    }
+
+    func loadedMining3DModelsForActiveMap() -> [(name: String, model: Mining3DModel)] {
+        var out: [(String, Mining3DModel)] = []
+        for layer in kmlLayers where layer.isVisible {
+            if let m = Mining3DLayerStore.shared.model(forLayerId: layer.id) {
+                out.append((layer.name, m))
+            }
+        }
+        return out
+    }
+
+    // iPad Pro 3D Drillhole CSV Importer
+    func importDrillholeDataset(collarURL: URL, surveyURL: URL?, assayURL: URL?, gradeHint: String) {
+        guard isIPadDevice, let map = activeMap else {
+            showToast("3D Drillhole Viewer khusus AMM Maps iPad Pro GIS.")
+            return
+        }
+        busyMessage = "Memproses Drillhole 3D (Collar/Survey/Assay)..."
+        let zone = effectiveUtmZone(for: nil)
+        let layerId = UUID().uuidString
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let res = try DrillholeParser.parseDrillholes(
+                    collarURL: collarURL,
+                    surveyURL: surveyURL,
+                    assayURL: assayURL,
+                    utmZone: zone,
+                    gradeColumnHint: gradeHint.isEmpty ? nil : gradeHint,
+                    layerId: layerId
+                )
+                _ = try repo.saveGeneratedContourLayer(map: map, document: res.document, title: "Drillholes (\(res.holeCount) BH)")
+                let model3d = Mining3DModel.mesh(id: UUID().uuidString, layerId: layerId, mesh: res.mesh3D)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    self.loadActiveMapData(mapId: map.id)
+                    self.refreshMaps()
+                    self.active3DModel = model3d
+                    self.showToast("Berhasil impor \(res.holeCount) lubang bor (\(res.intervalCount) interval)!")
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal impor Drillhole CSV: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    // iPad Pro QGIS-Style Print-Ready PDF Map Report Composer
+    func generatePrintPdfReport(options: PrintReportOptions) {
+        guard isIPadDevice, let map = activeMap else { return }
+        busyMessage = "Menyusun Laporan Peta PDF PT AMM..."
+        let pms = placemarks
+        let layers = kmlLayers
+        let digs = digitizedFeatures
+        let zone = effectiveUtmZone(for: nil)
+        Task.detached(priority: .userInitiated) {
+            do {
+                var snapImg: UIImage? = nil
+                if !map.isOsmMap {
+                    let fileURL = URL(fileURLWithPath: map.filePath)
+                    if map.isRasterTiff {
+                        snapImg = UIImage(contentsOfFile: fileURL.path)
+                    } else if let doc = PDFDocument(url: fileURL), let page = doc.page(at: 0) {
+                        let bounds = page.bounds(for: .mediaBox)
+                        let scale = min(1600.0 / max(1, bounds.width), 1600.0 / max(1, bounds.height))
+                        let sz = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+                        snapImg = page.thumbnail(of: sz, for: .mediaBox)
+                    }
+                }
+                let outURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("Laporan_AMM_\(Int(Date().timeIntervalSince1970)).pdf")
+                let pdfURL = try PdfMapReportComposer.composePdfReport(
+                    map: map,
+                    mapImage: snapImg,
+                    placemarks: pms,
+                    layers: layers,
+                    digitized: digs,
+                    utmZone: zone,
+                    options: options,
+                    outputURL: outURL
+                )
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.pendingExport = PendingExportPayload(url: pdfURL, destination: .otherPlatforms)
+                    self?.showToast("Laporan PDF PT AMM siap dicetak / dibagikan!")
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal membuat Laporan PDF: \(error.localizedDescription)")
+                }
+            }
         }
     }
 

@@ -69,7 +69,7 @@ struct MapLibraryView: View {
                                     }
                                 }
 
-                                Text("AMM Maps v4.1.0 (\(isIPad ? "iPad Pro GIS + 3D Mining" : "iOS Universal")) • PT Antareja Mahada Makmur • Fitra Berlian")
+                                Text("AMM Maps v5.0.0 (\(isIPad ? "iPad Pro GIS + 3D Mining" : "iOS Universal")) • PT Antareja Mahada Makmur • Fitra Berlian")
                                     .font(.caption2)
                                     .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
                                     .frame(maxWidth: .infinity)
@@ -199,7 +199,7 @@ struct MapLibraryView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(isIPad ? "AMM Maps Pro v4.1 (iPad GIS)" : "AMM Maps v4.1")
+                Text(isIPad ? "AMM Maps Pro v5.0 (iPad GIS)" : "AMM Maps v5.0")
                     .font(.headline.weight(.bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -551,7 +551,7 @@ struct AboutAppSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showMailFallbackAlert = false
 
-    private let appVersion = "4.1.0"
+    private let appVersion = "5.0.0"
     private var isIPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {

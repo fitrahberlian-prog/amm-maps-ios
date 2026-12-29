@@ -1,6 +1,6 @@
 workflows:
   amm-maps-universal-ipa:
-    name: AMM Maps v4.1.0 Universal (iPhone + iPad) Unsigned IPA
+    name: AMM Maps v5.0.0 Universal (iPhone + iPad) Unsigned IPA
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
@@ -26,11 +26,11 @@ workflows:
       - name: Package Unsigned .ipa
         script: |
           set -e
-          rm -rf build/Payload build/AMM-Maps-iOS-iPad-v4.1.0-unsigned.ipa
+          rm -rf build/Payload build/AMM-Maps-iOS-iPad-v5.0.0-unsigned.ipa
           mkdir -p build/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/AMMMaps.app build/Payload/
           cd build
-          zip -r AMM-Maps-iOS-iPad-v4.1.0-unsigned.ipa Payload
-          ls -lh AMM-Maps-iOS-iPad-v4.1.0-unsigned.ipa
+          zip -r AMM-Maps-iOS-iPad-v5.0.0-unsigned.ipa Payload
+          ls -lh AMM-Maps-iOS-iPad-v5.0.0-unsigned.ipa
     artifacts:
-      - build/AMM-Maps-iOS-iPad-v4.1.0-unsigned.ipa
+      - build/AMM-Maps-iOS-iPad-v5.0.0-unsigned.ipa

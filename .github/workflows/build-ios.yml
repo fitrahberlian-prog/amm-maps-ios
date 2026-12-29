@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, macos-14, macos-26]
+        os: [macos-15, macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -39,10 +39,10 @@ jobs:
           mkdir -p build/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/AMMMaps.app build/Payload/
           cd build
-          zip -r AMM-Maps-iOS-iPad-v4.1.0-unsigned.ipa Payload
+          zip -r AMM-Maps-iOS-iPad-v5.0.0-unsigned.ipa Payload
 
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AMM-Maps-iOS-iPad-v4.1.0-ipa-${{ matrix.os }}
-          path: build/AMM-Maps-iOS-iPad-v4.1.0-unsigned.ipa
+          name: AMM-Maps-iOS-iPad-v5.0.0-ipa-${{ matrix.os }}
+          path: build/AMM-Maps-iOS-iPad-v5.0.0-unsigned.ipa

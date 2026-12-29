@@ -30,6 +30,15 @@ struct IPadQgisWorkspaceView: View {
     @State private var showCompassSheet = false
     @State private var showLocationSourceSheet = false
     @State private var showHandoffSheet = false
+    @State private var showCrossSectionSheet = false
+    @State private var showCutFillSheet = false
+    @State private var showDrillholeSheet = false
+    @State private var showPrintReportSheet = false
+    @State private var showArStakeoutSheet = false
+    @State private var showLidarSheet = false
+    @State private var showTrackSheet = false
+    @State private var showGeofenceSheet = false
+    @State private var showOfflineCacheSheet = false
     @State private var dismissedCompassAlert = false
 
     @State private var zoomCommand: MapZoomCommand? = nil
@@ -47,6 +56,15 @@ struct IPadQgisWorkspaceView: View {
                 onImportRaster: { showRasterPicker = true },
                 onOpenQgisProject: { showQgisProjectPicker = true },
                 onOpenTerrainAnalysis: { showTerrainSheet = true },
+                onOpenCrossSection: { showCrossSectionSheet = true },
+                onOpenCutFill: { showCutFillSheet = true },
+                onOpenDrillhole: { showDrillholeSheet = true },
+                onOpenPrintReport: { showPrintReportSheet = true },
+                onOpenArStakeout: { showArStakeoutSheet = true },
+                onOpenLidar: { showLidarSheet = true },
+                onOpenTrack: { showTrackSheet = true },
+                onOpenGeofence: { showGeofenceSheet = true },
+                onOpenOfflineCache: { showOfflineCacheSheet = true },
                 onOpenStakeout: { showStakeoutSheet = true },
                 onOpenHandoff: { showHandoffSheet = true },
                 onOpenLocationSource: { showLocationSourceSheet = true },
@@ -127,6 +145,19 @@ struct IPadQgisWorkspaceView: View {
             showLocationSourceSheet: $showLocationSourceSheet,
             showHandoffSheet: $showHandoffSheet
         ))
+        .modifier(IPadQgisProV50SheetsModifier(
+            viewModel: viewModel,
+            isDark: isDark,
+            showCrossSectionSheet: $showCrossSectionSheet,
+            showCutFillSheet: $showCutFillSheet,
+            showDrillholeSheet: $showDrillholeSheet,
+            showPrintReportSheet: $showPrintReportSheet,
+            showArStakeoutSheet: $showArStakeoutSheet,
+            showLidarSheet: $showLidarSheet,
+            showTrackSheet: $showTrackSheet,
+            showGeofenceSheet: $showGeofenceSheet,
+            showOfflineCacheSheet: $showOfflineCacheSheet
+        ))
     }
 
     // MARK: - Center Canvas & Floating HUDs
@@ -137,6 +168,29 @@ struct IPadQgisWorkspaceView: View {
 
             // Top Floating Banners & Active Tool HUD
             VStack(spacing: 8) {
+                if let alert = viewModel.geofenceAlert {
+                    Button {
+                        showGeofenceSheet = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundColor(.white)
+                            Text(alert.isInside
+                                 ? "BAHAYA! MASUK ZONA \(alert.zoneName.uppercased()) (\(alert.kind.label))"
+                                 : "PERINGATAN: \(Int(alert.distanceToEdgeMeters))m dari \(alert.zoneName)")
+                                .font(.caption.weight(.heavy))
+                                .foregroundColor(.white)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Color(hex: 0xB91C1C, alpha: 0.94))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .frame(maxWidth: 620)
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 if let banner = viewModel.handoffBannerMessage {
                     handoffResumeBanner(banner)
                 }
@@ -375,6 +429,15 @@ private struct IPadQgisTopRibbon: View {
     let onImportRaster: () -> Void
     let onOpenQgisProject: () -> Void
     let onOpenTerrainAnalysis: () -> Void
+    let onOpenCrossSection: () -> Void
+    let onOpenCutFill: () -> Void
+    let onOpenDrillhole: () -> Void
+    let onOpenPrintReport: () -> Void
+    let onOpenArStakeout: () -> Void
+    let onOpenLidar: () -> Void
+    let onOpenTrack: () -> Void
+    let onOpenGeofence: () -> Void
+    let onOpenOfflineCache: () -> Void
     let onOpenStakeout: () -> Void
     let onOpenHandoff: () -> Void
     let onOpenLocationSource: () -> Void
@@ -539,6 +602,53 @@ private struct IPadQgisTopRibbon: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
+            Menu {
+                Button(action: onOpenCrossSection) {
+                    Label("Cross-Section (Penampang Melintang 2D/3D)", systemImage: "waveform.path.ecg")
+                }
+                Button(action: onOpenCutFill) {
+                    Label("Kalkulator Volume Cut & Fill (2 Permukaan)", systemImage: "scalemass.fill")
+                }
+                Button(action: onOpenDrillhole) {
+                    Label("3D Drillhole Viewer (Collar/Survey/Assay CSV)", systemImage: "cylinder.split.1x2.fill")
+                }
+                Button(action: onOpenPrintReport) {
+                    Label("Layout Composer Laporan PDF PT AMM", systemImage: "printer.fill")
+                }
+                Divider()
+                Button {
+                    viewModel.toggleVertexSnapping()
+                } label: {
+                    Label(viewModel.vertexSnappingEnabled ? "Apple Pencil Vertex Snapping: ON" : "Apple Pencil Vertex Snapping: OFF",
+                          systemImage: "magnet")
+                }
+                Button {
+                    viewModel.toggleFreehandSketch()
+                } label: {
+                    Label(viewModel.freehandSketchEnabled ? "Sketsa Geologi Freehand: ON" : "Sketsa Geologi Freehand: OFF",
+                          systemImage: "pencil.tip.crop.circle")
+                }
+                Divider()
+                Button(action: onOpenArStakeout) {
+                    Label("AR Stakeout & Pin Kamera", systemImage: "arkit")
+                }
+                Button(action: onOpenLidar) {
+                    Label("LiDAR Bench Slope & Volume Stockpile", systemImage: "cube.transparent")
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("Studio Pro")
+                        .font(.caption2.weight(.bold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Color(hex: 0x7C3AED))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
             if map.isRasterTiff {
                 ribbonBtn(
                     icon: "mountain.2.fill",
@@ -606,6 +716,16 @@ private struct IPadQgisTopRibbon: View {
                 Button(action: onOpenLocationSource) {
                     Label("Sumber Lokasi (GPS iPad)", systemImage: "antenna.radiowaves.left.and.right")
                 }
+                Button(action: onOpenTrack) {
+                    Label("Rekam Jejak & Profil Elevasi", systemImage: "figure.walk")
+                }
+                Button(action: onOpenGeofence) {
+                    Label("Geofencing & Zona Bahaya (\(viewModel.hazardZones.filter(\.isEnabled).count))", systemImage: "exclamationmark.triangle.fill")
+                }
+                Button(action: onOpenOfflineCache) {
+                    Label("Simpan Peta Offline (Tile Cache)", systemImage: "arrow.down.circle")
+                }
+                Divider()
                 Button(action: onOpenQgisProject) {
                     Label("Buka Proyek QGIS (.qgs / .qgz)", systemImage: "folder.badge.gearshape")
                 }
@@ -661,7 +781,7 @@ private struct IPadQgisTopRibbon: View {
                 }
                 Divider()
                 Button(action: onOpenAbout) {
-                    Label("Tentang AMM Maps v4.1", systemImage: "building.2")
+                    Label("Tentang AMM Maps v5.0", systemImage: "building.2")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -1864,6 +1984,56 @@ private struct IPadQgisProV41SheetsModifier: ViewModifier {
                     onCancel: { viewModel.cancelPendingSurpacDtmCompanion() }
                 )
                 .presentationDetents([.medium])
+            }
+    }
+}
+
+private struct IPadQgisProV50SheetsModifier: ViewModifier {
+    @ObservedObject var viewModel: MapViewModel
+    let isDark: Bool
+    @Binding var showCrossSectionSheet: Bool
+    @Binding var showCutFillSheet: Bool
+    @Binding var showDrillholeSheet: Bool
+    @Binding var showPrintReportSheet: Bool
+    @Binding var showArStakeoutSheet: Bool
+    @Binding var showLidarSheet: Bool
+    @Binding var showTrackSheet: Bool
+    @Binding var showGeofenceSheet: Bool
+    @Binding var showOfflineCacheSheet: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showCrossSectionSheet) {
+                CrossSectionSheet(viewModel: viewModel, isDark: isDark)
+            }
+            .sheet(isPresented: $showCutFillSheet) {
+                CutFillVolumeSheet(viewModel: viewModel, isDark: isDark)
+            }
+            .sheet(isPresented: $showDrillholeSheet) {
+                DrillholeImportSheet(viewModel: viewModel, isDark: isDark)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showPrintReportSheet) {
+                PrintReportComposerSheet(viewModel: viewModel, isDark: isDark)
+                    .presentationDetents([.medium, .large])
+            }
+            .fullScreenCover(isPresented: $showArStakeoutSheet) {
+                ARStakeoutOverlaySheet(viewModel: viewModel, isDark: isDark)
+            }
+            .fullScreenCover(isPresented: $showLidarSheet) {
+                LidarSlopeStockpileSheet(viewModel: viewModel, isDark: isDark)
+            }
+            .sheet(isPresented: $showTrackSheet) {
+                TrackRecorderSheet(viewModel: viewModel, isDark: isDark)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showGeofenceSheet) {
+                GeofenceHazardSheet(viewModel: viewModel, isDark: isDark)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showOfflineCacheSheet) {
+                OfflineTileCacheSheet(viewModel: viewModel, isDark: isDark)
+                    .presentationDetents([.medium])
             }
     }
 }
