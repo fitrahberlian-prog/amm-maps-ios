@@ -394,6 +394,14 @@
 				CDBA9FA040330260EB6E071A /* GeoJsonAndCsvExporter.swift in Sources */,
 				BAC3D4811679B99E4380B8A1 /* QgisPanelsAndSheets.swift in Sources */,
 				E17AD8ADB23E2FA290D1F60A /* IPadQgisWorkspaceView.swift in Sources */,
+				41A100010000000000000001 /* Mining3DModels.swift in Sources */,
+				41A100020000000000000002 /* VulzContainer.swift in Sources */,
+				41A100030000000000000003 /* VulcanBlockModelParser.swift in Sources */,
+				41A100040000000000000004 /* SurpacParser.swift in Sources */,
+				41A100050000000000000005 /* EcwWaveletDecoder.swift in Sources */,
+				41A100060000000000000006 /* GeoTiffTerrainAnalyzer.swift in Sources */,
+				41A100070000000000000007 /* QgisProjectParser.swift in Sources */,
+				41A100080000000000000008 /* Mining3DSceneView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

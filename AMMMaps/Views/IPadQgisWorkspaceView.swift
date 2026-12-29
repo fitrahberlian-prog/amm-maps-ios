@@ -243,8 +243,8 @@ struct IPadQgisWorkspaceView: View {
                             originGeo: viewModel.gpsState.geoPoint ?? viewModel.crosshairGeo,
                             usingGpsOrigin: viewModel.gpsState.geoPoint != nil,
                             utmZonePref: viewModel.selectedUtmZone,
-                            headingDeg: viewModel.gpsState.bearing,
                             isDark: isDark,
+                            headingDeg: viewModel.gpsState.bearing,
                             onFocus: { viewModel.focusOnStakeoutTarget() },
                             onSavePoint: { viewModel.saveStakeoutAsPlacemark() },
                             onEditTarget: { showStakeoutSheet = true },
@@ -361,8 +361,8 @@ struct IPadQgisWorkspaceView: View {
                     viewModel.currentZoomLevel = z
                     viewModel.scheduleHandoffBroadcast()
                 },
-                onPlacemarkMoved: { pm, newGeo, newPp in
-                    viewModel.movePlacemarkOnPdf(pm, to: newGeo, pagePoint: newPp)
+                onPlacemarkMoved: { pm, newPage in
+                    viewModel.movePlacemarkOnPdf(pm, to: newPage)
                 }
             )
         }
