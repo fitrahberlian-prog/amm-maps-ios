@@ -16,7 +16,16 @@ struct PendingExportPayload: Identifiable, Equatable {
     let destination: ExportDestination
 }
 
-/// Main application ViewModel matching Android AMM Maps v2.7.1 behavior 1:1.
+struct PendingSurpacDtmCompanion: Identifiable, Equatable {
+    let id = UUID()
+    let layerId: String
+    let displayName: String
+    let stagedDtmURL: URL
+    let suggestedStrName: String
+    let utmZone: IndonesiaUtmZone
+}
+
+/// Main application ViewModel (Universal iPhone Android-parity + iPad Pro QGIS & 3D Mining Studio v4.1.0).
 @MainActor
 final class MapViewModel: ObservableObject {
     // MARK: - Library & Active Map State
@@ -26,8 +35,17 @@ final class MapViewModel: ObservableObject {
     @Published var kmlLayers: [KmlLayerRecord] = []
     @Published var digitizedFeatures: [DigitizedFeature] = []
     @Published var showDigitizedFeatures: Bool = true
+    @Published var showMapLabels: Bool = true
     @Published var rasterOpacity: Double = 1.0
     @Published var currentZoomLevel: Double = 1.0
+
+    // MARK: - 3D Mining Studio, GeoTIFF Terrain Analysis & QGIS Project State (iPad Pro)
+    @Published var active3DModel: Mining3DModel? = nil
+    @Published var activeHillshadeImage: UIImage? = nil
+    @Published var showHillshade: Bool = false
+    @Published var hillshadeOpacity: Double = 0.55
+    @Published var activeQgisProjectSession: QgisProjectSession? = nil
+    @Published var pendingSurpacDtmCompanion: PendingSurpacDtmCompanion? = nil
 
     // MARK: - Tool, Format, Theme & Basemap Preferences
     @Published var toolMode: MapToolMode = .normal
@@ -76,11 +94,15 @@ final class MapViewModel: ObservableObject {
         static let themeMode = "amm_maps_theme_mode"
         static let osmStyle = "amm_maps_osm_style"
         static let coordFormat = "amm_maps_coord_format"
+        static let showMapLabels = "amm_maps_show_labels"
     }
 
     init() {
         let defaults = UserDefaults.standard
         selectedUtmZone = IndonesiaUtmCatalog.byId(defaults.string(forKey: PrefKeys.utmZoneId))
+        if defaults.object(forKey: PrefKeys.showMapLabels) != nil {
+            showMapLabels = defaults.bool(forKey: PrefKeys.showMapLabels)
+        }
         if let rawTheme = defaults.string(forKey: PrefKeys.themeMode),
            let parsedTheme = AppThemeMode(rawValue: rawTheme) {
             themeMode = parsedTheme
@@ -144,6 +166,8 @@ final class MapViewModel: ObservableObject {
         selectedDigitizedFeature = nil
         stakeoutTarget = nil
         rasterOpacity = 1.0
+        activeHillshadeImage = nil
+        showHillshade = false
         crosshairGeo = map.transform.centerGeo() ?? gpsState.geoPoint
         locationManager.requestPermissionAndStart()
         loadActiveMapData(mapId: map.id)
@@ -163,6 +187,8 @@ final class MapViewModel: ObservableObject {
         selectedKmlFeature = nil
         selectedDigitizedFeature = nil
         stakeoutTarget = nil
+        activeHillshadeImage = nil
+        showHillshade = false
         handoffManager.stopHandoff()
         refreshMaps()
     }
@@ -192,6 +218,14 @@ final class MapViewModel: ObservableObject {
         let ext = url.pathExtension.lowercased()
         if ext == "tif" || ext == "tiff" {
             importGeoTiff(from: url)
+            return
+        }
+        if ext == "ecw" {
+            importEcwAutoConvert(from: url)
+            return
+        }
+        if ext == "qgs" || ext == "qgz" {
+            openQgisProject(from: url)
             return
         }
         busyMessage = "Mengimpor GeoPDF..."
@@ -246,6 +280,59 @@ final class MapViewModel: ObservableObject {
         }
     }
 
+    /// Automatically decodes an ERDAS `.ecw` raster directly into a georeferenced GeoTIFF on iPad (zero QGIS required!).
+    func importEcwAutoConvert(from url: URL) {
+        guard isIPadDevice else {
+            showToast("Format ECW (.ecw) hanya didukung pada AMM Maps versi iPad Pro GIS.")
+            return
+        }
+        busyMessage = "Mengonversi ECW → GeoTIFF otomatis (Wavelet)..."
+        let zone = effectiveUtmZone(for: nil)
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let res = try repo.importEcwAsGeoTiff(from: url, utmZone: zone)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    self.refreshMaps()
+                    self.showToast("ECW otomatis dikonversi ke GeoTIFF (\(res.decodedWidth)×\(res.decodedHeight) px dari \(res.origWidth)×\(res.origHeight))!")
+                    self.openMap(res.record)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    self.showToast("Konversi otomatis ECW gagal (\(error.localizedDescription)) — memuat sebagai footprint ECW...")
+                    if let active = self.activeMap {
+                        self.importEcwAsFootprintLayer(from: url, into: active)
+                    }
+                }
+            }
+        }
+    }
+
+    private func importEcwAsFootprintLayer(from url: URL, into map: PdfMapRecord) {
+        let zone = effectiveUtmZone(for: nil)
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let staged = try repo.stageFileForLayerImport(from: url)
+                let res = try repo.finalizeProGisLayerImport(
+                    map: map, layerId: staged.layerId, displayName: staged.displayName,
+                    stagedURL: staged.stagedURL, format: .ecw, utmZone: zone
+                )
+                await MainActor.run { [weak self] in
+                    self?.loadActiveMapData(mapId: map.id)
+                    self?.refreshMaps()
+                    self?.focusOnFirstFeature(of: res.layer)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Gagal muat ECW: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
     func createOsmMap(name: String) {
         let gps = gpsState.geoPoint
         let record = repo.createOsmMap(name: name, centerLat: gps?.latitude, centerLon: gps?.longitude)
@@ -263,10 +350,11 @@ final class MapViewModel: ObservableObject {
         showToast("Peta '\(map.name)' dihapus")
     }
 
-    // MARK: - Pro GIS & Vector Import (iPhone: KMZ/KML/DXF | iPad Pro: + GPKG/SHP/CSV/00T/ECW/GeoJSON/TIFF)
+    // MARK: - Pro GIS & Mining Import (iPhone: KMZ/KML/DXF | iPad Pro: + GPKG/SHP/CSV/00T/BMF/STR/DTM/MDL/ECW/QGS/QGZ/TIFF)
 
     private static let iPadOnlyProExtensions: Set<String> = [
-        "tif", "tiff", "gpkg", "shp", "zip", "csv", "tsv", "txt", "00t", "ecw", "geojson", "json"
+        "tif", "tiff", "gpkg", "shp", "zip", "csv", "tsv", "txt",
+        "00t", "bmf", "str", "dtm", "mdl", "ecw", "geojson", "json", "qgs", "qgz"
     ]
 
     func importVectorFile(from url: URL) {
@@ -277,6 +365,14 @@ final class MapViewModel: ObservableObject {
         }
         if ext == "tif" || ext == "tiff" {
             importGeoTiff(from: url)
+            return
+        }
+        if ext == "ecw" {
+            importEcwAutoConvert(from: url)
+            return
+        }
+        if ext == "qgs" || ext == "qgz" {
+            openQgisProject(from: url)
             return
         }
         if ext == "pdf" {
@@ -290,7 +386,6 @@ final class MapViewModel: ObservableObject {
 
         guard let map = activeMap else {
             if isIPadDevice {
-                // Auto-create an OSM workspace on iPad if user imports GIS files from library directly
                 let osm = repo.createOsmMap(name: "Proyek GIS (\(url.deletingPathExtension().lastPathComponent))", centerLat: gpsState.geoPoint?.latitude, centerLon: gpsState.geoPoint?.longitude)
                 refreshMaps()
                 openMap(osm)
@@ -312,11 +407,8 @@ final class MapViewModel: ObservableObject {
                 if stagedExt == "dxf" {
                     do {
                         let result = try repo.finalizeDxfImport(
-                            map: map,
-                            layerId: staged.layerId,
-                            displayName: staged.displayName,
-                            stagedURL: staged.stagedURL,
-                            utmZone: currentZone
+                            map: map, layerId: staged.layerId, displayName: staged.displayName,
+                            stagedURL: staged.stagedURL, utmZone: currentZone
                         )
                         await MainActor.run { [weak self] in
                             guard let self else { return }
@@ -330,9 +422,7 @@ final class MapViewModel: ObservableObject {
                         await MainActor.run { [weak self] in
                             self?.busyMessage = nil
                             self?.pendingDxfImport = PendingDxfImport(
-                                layerId: staged.layerId,
-                                displayName: staged.displayName,
-                                stagedURL: staged.stagedURL
+                                layerId: staged.layerId, displayName: staged.displayName, stagedURL: staged.stagedURL
                             )
                         }
                     }
@@ -354,11 +444,8 @@ final class MapViewModel: ObservableObject {
                         await MainActor.run { [weak self] in
                             self?.busyMessage = nil
                             self?.pendingProGisUtmImport = PendingUtmGisImport(
-                                layerId: staged.layerId,
-                                displayName: staged.displayName,
-                                stagedURL: staged.stagedURL,
-                                format: .shp,
-                                reasonHint: "Shapefile menggunakan koordinat meter UTM tanpa file .prj. Pilih Zona UTM Indonesia:"
+                                layerId: staged.layerId, displayName: staged.displayName, stagedURL: staged.stagedURL,
+                                format: .shp, reasonHint: "Shapefile menggunakan koordinat meter UTM tanpa file .prj. Pilih Zona UTM Indonesia:"
                             )
                         }
                     } else {
@@ -380,11 +467,8 @@ final class MapViewModel: ObservableObject {
                         await MainActor.run { [weak self] in
                             self?.busyMessage = nil
                             self?.pendingProGisUtmImport = PendingUtmGisImport(
-                                layerId: staged.layerId,
-                                displayName: staged.displayName,
-                                stagedURL: staged.stagedURL,
-                                format: .csv,
-                                reasonHint: "CSV menggunakan koordinat Easting/Northing (UTM). Pilih Zona UTM Indonesia:"
+                                layerId: staged.layerId, displayName: staged.displayName, stagedURL: staged.stagedURL,
+                                format: .csv, reasonHint: "CSV menggunakan koordinat Easting/Northing (UTM). Pilih Zona UTM Indonesia:"
                             )
                         }
                     } else {
@@ -401,44 +485,53 @@ final class MapViewModel: ObservableObject {
                             self.focusOnFirstFeature(of: result.layer)
                         }
                     }
-                } else if stagedExt == "00t" {
+                } else if ["00t", "bmf", "str", "dtm", "mdl"].contains(stagedExt) {
+                    let fmt = GisLayerFormat.detect(from: staged.stagedURL)
                     if currentZone.zone == nil {
+                        let hint: String
+                        switch fmt {
+                        case .vulcan00t: hint = "Triangulasi 3D Maptek Vulcan (.00t) menggunakan koordinat tambang UTM. Pilih Zona UTM Indonesia:"
+                        case .vulcanBmf: hint = "Block Model Maptek Vulcan (.bmf) menggunakan koordinat tambang UTM. Pilih Zona UTM Indonesia:"
+                        case .surpacStr: hint = "String GEOVIA Surpac (.str) menggunakan koordinat tambang UTM. Pilih Zona UTM Indonesia:"
+                        case .surpacDtm: hint = "Wireframe 3D Surpac (.dtm) menggunakan koordinat tambang UTM. Pilih Zona UTM Indonesia:"
+                        default: hint = "Block Model GEOVIA Surpac (.mdl) menggunakan koordinat tambang UTM. Pilih Zona UTM Indonesia:"
+                        }
                         await MainActor.run { [weak self] in
                             self?.busyMessage = nil
                             self?.pendingProGisUtmImport = PendingUtmGisImport(
-                                layerId: staged.layerId,
-                                displayName: staged.displayName,
-                                stagedURL: staged.stagedURL,
-                                format: .vulcan00t,
-                                reasonHint: "Triangulasi Maptek Vulcan (.00t) menggunakan koordinat tambang UTM. Pilih Zona UTM Indonesia:"
+                                layerId: staged.layerId, displayName: staged.displayName,
+                                stagedURL: staged.stagedURL, format: fmt, reasonHint: hint
                             )
                         }
                     } else {
-                        let result = try repo.finalizeProGisLayerImport(
-                            map: map, layerId: staged.layerId, displayName: staged.displayName,
-                            stagedURL: staged.stagedURL, format: .vulcan00t, utmZone: currentZone
-                        )
-                        await MainActor.run { [weak self] in
-                            guard let self else { return }
-                            self.busyMessage = nil
-                            self.loadActiveMapData(mapId: map.id)
-                            self.refreshMaps()
-                            self.showToast("Vulcan .00t '\(staged.displayName)' dimuat (\(result.vectorFeatureCount) elemen mesh)")
-                            self.focusOnFirstFeature(of: result.layer)
+                        do {
+                            let result = try repo.finalizeProGisLayerImport(
+                                map: map, layerId: staged.layerId, displayName: staged.displayName,
+                                stagedURL: staged.stagedURL, format: fmt, utmZone: currentZone
+                            )
+                            await MainActor.run { [weak self] in
+                                guard let self else { return }
+                                self.busyMessage = nil
+                                self.loadActiveMapData(mapId: map.id)
+                                self.refreshMaps()
+                                self.showToast("\(fmt.rawValue) '\(staged.displayName)' dimuat! Ketuk ikon 3D untuk putar model 3D.")
+                                self.focusOnFirstFeature(of: result.layer)
+                                if let m3d = Mining3DLayerStore.shared.model(forLayerId: result.layer.id) {
+                                    self.active3DModel = m3d
+                                }
+                            }
+                        } catch SurpacParser.SurpacError.missingCompanionStr(let suggestedName) {
+                            await MainActor.run { [weak self] in
+                                self?.busyMessage = nil
+                                self?.pendingSurpacDtmCompanion = PendingSurpacDtmCompanion(
+                                    layerId: staged.layerId,
+                                    displayName: staged.displayName,
+                                    stagedDtmURL: staged.stagedURL,
+                                    suggestedStrName: suggestedName,
+                                    utmZone: currentZone
+                                )
+                            }
                         }
-                    }
-                } else if stagedExt == "ecw" {
-                    let result = try repo.finalizeProGisLayerImport(
-                        map: map, layerId: staged.layerId, displayName: staged.displayName,
-                        stagedURL: staged.stagedURL, format: .ecw, utmZone: currentZone
-                    )
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        self.busyMessage = nil
-                        self.loadActiveMapData(mapId: map.id)
-                        self.refreshMaps()
-                        self.showToast("ECW '\(staged.displayName)' dimuat (footprint & metadata georeferensi)")
-                        self.focusOnFirstFeature(of: result.layer)
                     }
                 } else if stagedExt == "geojson" || stagedExt == "json" {
                     let result = try repo.finalizeProGisLayerImport(
@@ -455,10 +548,7 @@ final class MapViewModel: ObservableObject {
                     }
                 } else {
                     let result = repo.finalizeKmlOrKmzImport(
-                        map: map,
-                        layerId: staged.layerId,
-                        displayName: staged.displayName,
-                        stagedURL: staged.stagedURL
+                        map: map, layerId: staged.layerId, displayName: staged.displayName, stagedURL: staged.stagedURL
                     )
                     await MainActor.run { [weak self] in
                         guard let self else { return }
@@ -489,11 +579,8 @@ final class MapViewModel: ObservableObject {
         Task.detached(priority: .userInitiated) { [repo] in
             do {
                 let result = try repo.finalizeDxfImport(
-                    map: map,
-                    layerId: pending.layerId,
-                    displayName: pending.displayName,
-                    stagedURL: pending.stagedURL,
-                    utmZone: zone
+                    map: map, layerId: pending.layerId, displayName: pending.displayName,
+                    stagedURL: pending.stagedURL, utmZone: zone
                 )
                 await MainActor.run { [weak self] in
                     guard let self else { return }
@@ -519,11 +606,89 @@ final class MapViewModel: ObservableObject {
         pendingDxfImport = nil
     }
 
+    // MARK: - QGIS Layer Tree Controls
+
     func toggleLayerVisibility(_ layer: KmlLayerRecord) {
         let next = !layer.isVisible
         repo.toggleLayerVisibility(layerId: layer.id, isVisible: next)
         if let idx = kmlLayers.firstIndex(where: { $0.id == layer.id }) {
             kmlLayers[idx].isVisible = next
+        }
+    }
+
+    func setLayerOpacity(_ layer: KmlLayerRecord, opacity: Double) {
+        let clamped = min(max(opacity, 0.05), 1.0)
+        repo.updateLayerOpacity(layerId: layer.id, opacity: clamped)
+        if let idx = kmlLayers.firstIndex(where: { $0.id == layer.id }) {
+            kmlLayers[idx].opacity = clamped
+        }
+    }
+
+    func toggleLayerLabels(_ layer: KmlLayerRecord) {
+        let next = !layer.showLabels
+        repo.updateLayerShowLabels(layerId: layer.id, showLabels: next)
+        if let idx = kmlLayers.firstIndex(where: { $0.id == layer.id }) {
+            kmlLayers[idx].showLabels = next
+        }
+    }
+
+    func moveLayerUp(_ layer: KmlLayerRecord) {
+        guard let map = activeMap,
+              let idx = kmlLayers.firstIndex(where: { $0.id == layer.id }),
+              idx > 0 else { return }
+        kmlLayers.swapAt(idx, idx - 1)
+        repo.reorderLayers(mapId: map.id, orderedIds: kmlLayers.map(\.id))
+    }
+
+    func moveLayerDown(_ layer: KmlLayerRecord) {
+        guard let map = activeMap,
+              let idx = kmlLayers.firstIndex(where: { $0.id == layer.id }),
+              idx < kmlLayers.count - 1 else { return }
+        kmlLayers.swapAt(idx, idx + 1)
+        repo.reorderLayers(mapId: map.id, orderedIds: kmlLayers.map(\.id))
+    }
+
+    func open3DViewer(for layer: KmlLayerRecord) {
+        if let cached = Mining3DLayerStore.shared.model(forLayerId: layer.id) {
+            active3DModel = cached
+            return
+        }
+        // Re-parse on demand if not yet cached
+        busyMessage = "Menyiapkan model 3D..."
+        let zone = effectiveUtmZone(for: nil)
+        let url = URL(fileURLWithPath: layer.filePath)
+        Task.detached(priority: .userInitiated) {
+            do {
+                switch layer.format {
+                case .vulcan00t:
+                    _ = try VulcanTriangulationParser.parseFile(at: url, utmZone: zone, fallbackName: layer.name, layerId: layer.id)
+                case .vulcanBmf:
+                    _ = try VulcanBlockModelParser.parseFile(at: url, utmZone: zone, fallbackName: layer.name, layerId: layer.id)
+                case .surpacStr:
+                    _ = try SurpacParser.parseStrFile(at: url, utmZone: zone, fallbackName: layer.name, layerId: layer.id)
+                case .surpacDtm:
+                    let comp = url.deletingPathExtension().appendingPathExtension("str")
+                    let strU = FileManager.default.fileExists(atPath: comp.path) ? comp : nil
+                    _ = try SurpacParser.parseDtmFile(at: url, companionStrURL: strU, utmZone: zone, fallbackName: layer.name, layerId: layer.id)
+                case .surpacMdl:
+                    _ = try SurpacParser.parseMdlFile(at: url, utmZone: zone, fallbackName: layer.name, layerId: layer.id)
+                default: break
+                }
+                let model = Mining3DLayerStore.shared.model(forLayerId: layer.id)
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    if let m = model {
+                        self?.active3DModel = m
+                    } else {
+                        self?.showToast("Layer ini tidak memiliki geometri 3D.")
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal membuka 3D: \(error.localizedDescription)")
+                }
+            }
         }
     }
 
@@ -803,6 +968,16 @@ final class MapViewModel: ObservableObject {
         UserDefaults.standard.set(style.rawValue, forKey: PrefKeys.osmStyle)
     }
 
+    func toggleMapLabels() {
+        setShowMapLabels(!showMapLabels)
+    }
+
+    func setShowMapLabels(_ show: Bool) {
+        showMapLabels = show
+        UserDefaults.standard.set(show, forKey: PrefKeys.showMapLabels)
+        showToast(show ? "Label nama peta ditampilkan" : "Label nama peta disembunyikan")
+    }
+
     // MARK: - Elevation Calibration
 
     func calibrateElevationToBenchmark(_ meters: Double) {
@@ -898,6 +1073,20 @@ final class MapViewModel: ObservableObject {
                     self.refreshMaps()
                     self.showToast("\(pending.format.rawValue) '\(pending.displayName)' dimuat (\(result.vectorFeatureCount) fitur, UTM \(zone.shortCode))")
                     self.focusOnFirstFeature(of: result.layer)
+                    if let m3d = Mining3DLayerStore.shared.model(forLayerId: result.layer.id) {
+                        self.active3DModel = m3d
+                    }
+                }
+            } catch SurpacParser.SurpacError.missingCompanionStr(let suggestedName) {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.pendingSurpacDtmCompanion = PendingSurpacDtmCompanion(
+                        layerId: pending.layerId,
+                        displayName: pending.displayName,
+                        stagedDtmURL: pending.stagedURL,
+                        suggestedStrName: suggestedName,
+                        utmZone: zone
+                    )
                 }
             } catch {
                 await MainActor.run { [weak self] in
@@ -913,6 +1102,252 @@ final class MapViewModel: ObservableObject {
             try? FileManager.default.removeItem(at: pending.stagedURL)
         }
         pendingProGisUtmImport = nil
+    }
+
+    // MARK: - Surpac DTM Companion .str Pairing
+
+    func attachSurpacCompanionStr(from strSourceURL: URL) {
+        guard let pending = pendingSurpacDtmCompanion, let map = activeMap else { return }
+        pendingSurpacDtmCompanion = nil
+        busyMessage = "Memasangkan .dtm + .str Surpac..."
+
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let compURL = try repo.attachCompanionStrFile(from: strSourceURL, toStagedDtmURL: pending.stagedDtmURL)
+                let result = try repo.finalizeProGisLayerImport(
+                    map: map,
+                    layerId: pending.layerId,
+                    displayName: pending.displayName,
+                    stagedURL: pending.stagedDtmURL,
+                    format: .surpacDtm,
+                    utmZone: pending.utmZone,
+                    companionStrURL: compURL
+                )
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    self.loadActiveMapData(mapId: map.id)
+                    self.refreshMaps()
+                    self.showToast("Surpac DTM '\(pending.displayName)' berhasil dimuat!")
+                    self.focusOnFirstFeature(of: result.layer)
+                    if let m3d = Mining3DLayerStore.shared.model(forLayerId: result.layer.id) {
+                        self.active3DModel = m3d
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal memasangkan .str Surpac: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func cancelPendingSurpacDtmCompanion() {
+        if let pending = pendingSurpacDtmCompanion {
+            try? FileManager.default.removeItem(at: pending.stagedDtmURL)
+        }
+        pendingSurpacDtmCompanion = nil
+    }
+
+    // MARK: - QGIS Raster Terrain Analysis (GeoTIFF Hillshade & Marching Squares Contours)
+
+    func generateGeoTiffHillshade(azimuth: Double = 315.0, altitude: Double = 45.0, zFactor: Double = 1.5) {
+        guard isIPadDevice, let map = activeMap, map.isRasterTiff else {
+            showToast("Analisis Hillshade hanya tersedia pada peta GeoTIFF (.tif/.tiff) di iPad Pro.")
+            return
+        }
+        busyMessage = "Menghitung Hillshade (Azimuth \(Int(azimuth))°, Alt \(Int(altitude))°)..."
+        Task.detached(priority: .userInitiated) {
+            do {
+                let grid = try GeoTiffTerrainAnalyzer.loadElevationGrid(from: map, maxGridDim: 380)
+                guard let img = GeoTiffTerrainAnalyzer.generateHillshade(from: grid, azimuthDeg: azimuth, altitudeDeg: altitude, zFactor: zFactor) else {
+                    throw GeoTiffTerrainAnalyzer.TerrainError.cannotReadRaster("Gagal merender gambar Hillshade.")
+                }
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.activeHillshadeImage = img
+                    self?.showHillshade = true
+                    self?.showToast(String(format: "Hillshade aktif (RL %.1f–%.1f m)", grid.minZ, grid.maxZ))
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal membuat Hillshade: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func clearHillshade() {
+        activeHillshadeImage = nil
+        showHillshade = false
+        showToast("Overlay Hillshade dimatikan")
+    }
+
+    func generateGeoTiffContours(intervalMeters: Double) {
+        guard isIPadDevice, let map = activeMap, map.isRasterTiff else {
+            showToast("Ekstraksi Kontur hanya tersedia pada peta GeoTIFF (.tif/.tiff) di iPad Pro.")
+            return
+        }
+        guard map.transform.isGeoreferenced else {
+            showToast("GeoTIFF belum tergeoreferensi. Lakukan Kalibrasi 2-Titik terlebih dahulu.")
+            return
+        }
+        busyMessage = "Membuat garis kontur interval \(String(format: "%.1f", intervalMeters))m..."
+        let title = "Kontur \(String(format: "%.0f", intervalMeters))m (\(map.name))"
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let grid = try GeoTiffTerrainAnalyzer.loadElevationGrid(from: map, maxGridDim: 300)
+                let res = GeoTiffTerrainAnalyzer.generateContours(
+                    from: grid,
+                    transform: map.transform,
+                    intervalMeters: intervalMeters,
+                    layerTitle: title
+                )
+                guard res.lineCount > 0 else {
+                    throw GeoTiffTerrainAnalyzer.TerrainError.cannotReadRaster("Tidak ada kontur terbentuk pada interval \(intervalMeters)m (rentang data \(String(format: "%.1f–%.1f", grid.minZ, grid.maxZ))).")
+                }
+                _ = try repo.saveGeneratedContourLayer(map: map, document: res.document, title: title)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    self.loadActiveMapData(mapId: map.id)
+                    self.refreshMaps()
+                    self.showToast("Berhasil membuat \(res.lineCount) garis kontur (\(String(format: "%.0f–%.0f", res.minLevel, res.maxLevel))m)!")
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal membuat Kontur: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    // MARK: - QGIS Project (.qgs / .qgz) Reader & Interactive Layer Relinker
+
+    func openQgisProject(from url: URL) {
+        guard isIPadDevice else {
+            showToast("Proyek QGIS (.qgs/.qgz) hanya didukung pada AMM Maps versi iPad Pro GIS.")
+            return
+        }
+        busyMessage = "Membaca proyek QGIS..."
+        Task.detached(priority: .userInitiated) {
+            do {
+                let session = try QgisProjectParser.parseProject(at: url)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    if let epsg = session.projectEpsg,
+                       let matched = IndonesiaUtmCatalog.allZones.first(where: { $0.epsg == epsg }) {
+                        self.setUtmZone(matched)
+                    }
+                    self.activeQgisProjectSession = session
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal membuka proyek QGIS: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func linkQgisProjectLayer(layerId: String, fileURL: URL) {
+        guard var session = activeQgisProjectSession,
+              let idx = session.layers.firstIndex(where: { $0.id == layerId }) else { return }
+        // Copy picked security-scoped file into a safe temp staging URL so it stays readable when user taps "Muat Semua"
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("qgis_relink", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let stagedCopy = tempDir.appendingPathComponent("\(UUID().uuidString)_\(fileURL.lastPathComponent)")
+        try? FileManager.default.removeItem(at: stagedCopy)
+        if (try? FileManager.default.copyItem(at: fileURL, to: stagedCopy)) != nil {
+            session.layers[idx].linkedFileURL = stagedCopy
+        } else {
+            session.layers[idx].linkedFileURL = fileURL
+        }
+        activeQgisProjectSession = session
+    }
+
+    func commitQgisProjectSession() {
+        guard let session = activeQgisProjectSession else { return }
+        let linkedLayers = session.localFileLayers.filter { $0.linkedFileURL != nil }
+        guard !linkedLayers.isEmpty else {
+            showToast("Pilih minimal 1 file layer asli terlebih dahulu.")
+            return
+        }
+        activeQgisProjectSession = nil
+        busyMessage = "Memuat \(linkedLayers.count) layer proyek QGIS '\(session.projectTitle)'..."
+        let zone = effectiveUtmZone(for: nil)
+
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                // If project has a raster layer (.tif/.ecw/.pdf), open the first raster as base map; otherwise create OSM project canvas
+                let rasterLayer = linkedLayers.first {
+                    let e = $0.linkedFileURL?.pathExtension.lowercased() ?? ""
+                    return e == "tif" || e == "tiff" || e == "ecw" || e == "pdf"
+                }
+
+                let baseMap: PdfMapRecord
+                if let rLayer = rasterLayer, let rURL = rLayer.linkedFileURL {
+                    let ext = rURL.pathExtension.lowercased()
+                    if ext == "ecw" {
+                        baseMap = try repo.importEcwAsGeoTiff(from: rURL, utmZone: zone).record
+                    } else if ext == "tif" || ext == "tiff" {
+                        baseMap = try repo.importGeoTiff(from: rURL, utmZone: zone)
+                    } else {
+                        baseMap = try repo.importGeoPdf(from: rURL)
+                    }
+                } else {
+                    baseMap = repo.createOsmMap(name: "QGIS: \(session.projectTitle)", centerLat: nil, centerLon: nil)
+                }
+
+                var loadedVectorCount = 0
+                for layerSpec in linkedLayers {
+                    guard let fileURL = layerSpec.linkedFileURL else { continue }
+                    if layerSpec.id == rasterLayer?.id { continue }
+                    let ext = fileURL.pathExtension.lowercased()
+                    if ext == "tif" || ext == "tiff" || ext == "ecw" || ext == "pdf" { continue }
+
+                    if let staged = try? repo.stageFileForLayerImport(from: fileURL) {
+                        let fmt = GisLayerFormat.detect(from: staged.stagedURL)
+                        if fmt == .kml || fmt == .kmz {
+                            _ = repo.finalizeKmlOrKmzImport(map: baseMap, layerId: staged.layerId, displayName: layerSpec.name, stagedURL: staged.stagedURL)
+                            repo.updateLayerOpacity(layerId: staged.layerId, opacity: layerSpec.opacity)
+                            repo.toggleLayerVisibility(layerId: staged.layerId, isVisible: layerSpec.isVisible)
+                            loadedVectorCount += 1
+                        } else if (try? repo.finalizeProGisLayerImport(
+                            map: baseMap,
+                            layerId: staged.layerId,
+                            displayName: layerSpec.name,
+                            stagedURL: staged.stagedURL,
+                            format: fmt,
+                            utmZone: zone,
+                            initialOpacity: layerSpec.opacity,
+                            initialVisible: layerSpec.isVisible
+                        )) != nil {
+                            loadedVectorCount += 1
+                        }
+                    }
+                }
+
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    self.refreshMaps()
+                    self.openMap(baseMap)
+                    self.showToast("Proyek QGIS '\(session.projectTitle)' dimuat (\(loadedVectorCount) layer vektor + base map)!")
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal memuat proyek QGIS: \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     func exportGeoJson(destination: ExportDestination = .otherPlatforms) {
@@ -1248,9 +1683,13 @@ final class MapViewModel: ObservableObject {
             importGeoPdf(from: url)
         case "tif", "tiff":
             importGeoTiff(from: url)
+        case "ecw":
+            importEcwAutoConvert(from: url)
+        case "qgs", "qgz":
+            openQgisProject(from: url)
         case "ammproj":
             importHandoffSessionPackage(from: url)
-        case "kml", "kmz", "dxf", "gpkg", "shp", "zip", "csv", "tsv", "txt", "00t", "ecw", "geojson", "json":
+        case "kml", "kmz", "dxf", "gpkg", "shp", "zip", "csv", "tsv", "txt", "00t", "bmf", "str", "dtm", "mdl", "geojson", "json":
             if activeMap != nil {
                 importVectorFile(from: url)
             } else if let firstMap = maps.first {
@@ -1264,7 +1703,7 @@ final class MapViewModel: ObservableObject {
             }
         default:
             showToast(isIPadDevice
-                      ? "Format .\(ext) tidak didukung. Gunakan GeoPDF, TIFF, GPKG, SHP, CSV, 00T, ECW, DXF, KMZ, KML, atau GeoJSON."
+                      ? "Format .\(ext) tidak didukung. Gunakan GeoPDF, TIFF, ECW, QGIS (.qgs/.qgz), GPKG, SHP, CSV, Vulcan (.00t/.bmf), Surpac (.str/.dtm/.mdl), DXF, KMZ, KML, atau GeoJSON."
                       : "Format .\(ext) tidak didukung di iPhone. Gunakan GeoPDF (.pdf), KMZ, KML, DXF, atau sesi .ammproj.")
         }
     }

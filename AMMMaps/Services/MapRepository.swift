@@ -241,6 +241,72 @@ final class MapRepository {
         return record
     }
 
+    /// Automatically decodes an ERDAS `.ecw` (v1/v2/v3) file into a georeferenced GeoTIFF (`.tif`)
+    /// directly on iPad using the built-in pure-Swift wavelet decoder — zero QGIS required!
+    func importEcwAsGeoTiff(from sourceURL: URL, utmZone: IndonesiaUtmZone) throws -> (record: PdfMapRecord, decodedWidth: Int, decodedHeight: Int, origWidth: Int, origHeight: Int) {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let id = UUID().uuidString
+        let rawName = sourceURL.deletingPathExtension().lastPathComponent
+        let cleanName = rawName.isEmpty ? "Citra ECW" : rawName
+        let destTiffURL = mapsDir.appendingPathComponent("\(id).tif")
+
+        let decoded = try EcwWaveletDecoder.convertEcwToGeoTiff(
+            ecwURL: sourceURL,
+            outputTiffURL: destTiffURL,
+            fallbackUtmZone: utmZone,
+            maxDimension: 2400
+        )
+
+        var parsed = GeoTiffParser.parse(url: destTiffURL, fallbackUtmZone: utmZone)
+        if !parsed.transform.isGeoreferenced {
+            // Check companion .eww / .ers if ECW header itself was RAW
+            let base = sourceURL.deletingPathExtension()
+            for wfExt in ["eww", "tfw", "wld"] {
+                let wfSrc = base.appendingPathExtension(wfExt)
+                if fm.fileExists(atPath: wfSrc.path) {
+                    let wfDest = destTiffURL.deletingPathExtension().appendingPathExtension("tfw")
+                    try? fm.copyItem(at: wfSrc, to: wfDest)
+                    parsed = GeoTiffParser.parse(url: destTiffURL, fallbackUtmZone: utmZone)
+                    break
+                }
+            }
+        }
+
+        let thumbURL = thumbsDir.appendingPathComponent("\(id).png")
+        let thumbPath: String?
+        if let thumbImg = GeoTiffParser.renderImage(atPath: destTiffURL.path, maxDimension: 420),
+           let pngData = thumbImg.pngData() {
+            try? pngData.write(to: thumbURL, options: .atomic)
+            thumbPath = thumbURL.path
+        } else {
+            thumbPath = nil
+        }
+
+        let now = Date().timeIntervalSince1970
+        var transform = parsed.transform
+        transform.standard = "ECW v\(decoded.header.version) → GeoTIFF (Otomatis)"
+        let record = PdfMapRecord(
+            id: id,
+            name: "\(cleanName) (ECW)",
+            filePath: destTiffURL.path,
+            thumbnailPath: thumbPath,
+            transform: transform,
+            pageCount: 1,
+            createdAt: now,
+            lastOpenedAt: now,
+            placemarkCount: 0,
+            layerCount: 0
+        )
+
+        lock.lock()
+        snapshot.maps.insert(record, at: 0)
+        saveLocked()
+        lock.unlock()
+        return (record, decoded.width, decoded.height, decoded.header.width, decoded.header.height)
+    }
+
     func createOsmMap(name: String, centerLat: Double?, centerLon: Double?) -> PdfMapRecord {
         let id = UUID().uuidString
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -349,11 +415,19 @@ final class MapRepository {
         saveLocked()
     }
 
-    // MARK: - Pro GIS & Vector Layers (GPKG / SHP / CSV / 00T / ECW / GeoJSON / DXF / KMZ / KML)
+    // MARK: - Pro GIS & Mining Layers (GPKG / SHP / CSV / 00T / BMF / STR / DTM / MDL / ECW / GeoJSON / DXF / KMZ / KML)
 
     func loadLayers(for mapId: String) -> [KmlLayerRecord] {
         lock.lock()
-        let rawLayers = snapshot.layers.filter { $0.mapId == mapId }.sorted { $0.createdAt > $1.createdAt }
+        let rawLayers = snapshot.layers
+            .filter { $0.mapId == mapId }
+            .sorted {
+                if $0.zOrder != $1.zOrder { return $0.zOrder < $1.zOrder }
+                return $0.createdAt > $1.createdAt
+            }
+        let ownedPlacemarkLayerIds = Set(
+            snapshot.placemarks.filter { $0.mapId == mapId }.compactMap { $0.sourceLayerId }
+        )
         lock.unlock()
 
         return rawLayers.map { layer in
@@ -371,14 +445,31 @@ final class MapRepository {
             case "csv", "tsv", "txt":
                 copy.document = try? CsvPointsParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name)
             case "00t":
-                copy.document = try? VulcanTriangulationParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name)
+                copy.document = try? VulcanTriangulationParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name, layerId: layer.id)
+            case "bmf":
+                copy.document = try? VulcanBlockModelParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name, layerId: layer.id)
+            case "str":
+                copy.document = (try? SurpacParser.parseStrFile(at: url, utmZone: utmSidecar, fallbackName: layer.name, layerId: layer.id))?.document
+            case "dtm":
+                let compStr = url.deletingPathExtension().appendingPathExtension("str")
+                let strURL = fm.fileExists(atPath: compStr.path) ? compStr : nil
+                copy.document = (try? SurpacParser.parseDtmFile(at: url, companionStrURL: strURL, utmZone: utmSidecar, fallbackName: layer.name, layerId: layer.id))?.document
+            case "mdl":
+                copy.document = (try? SurpacParser.parseMdlFile(at: url, utmZone: utmSidecar, fallbackName: layer.name, layerId: layer.id))?.document
             case "ecw":
                 copy.document = (try? EcwRasterParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name))?.document
             case "geojson", "json":
                 copy.document = try? GeoJsonAndCsvIO.parseGeoJson(at: url, fallbackName: layer.name)
             default:
                 let mediaDir = layersDir.appendingPathComponent("media_\(layer.id)", isDirectory: true)
-                copy.document = KmlParser.parseFile(at: url, extractMediaDir: mediaDir)
+                let parsed = KmlParser.parseFile(at: url, extractMediaDir: mediaDir)
+                // Deduplicate pure-point KML/KMZ features already owned by UserPlacemark records (fixes doubled labels!)
+                if ownedPlacemarkLayerIds.contains(layer.id) {
+                    let nonPointFeatures = parsed.features.filter { !$0.isPurePoint }
+                    copy.document = KmlDocument(name: parsed.name, features: nonPointFeatures)
+                } else {
+                    copy.document = parsed
+                }
             }
             return copy
         }
@@ -390,7 +481,10 @@ final class MapRepository {
 
         let layerId = UUID().uuidString
         let ext = sourceURL.pathExtension.lowercased()
-        let supported = ["kml", "kmz", "dxf", "gpkg", "shp", "zip", "csv", "tsv", "txt", "00t", "ecw", "geojson", "json"]
+        let supported = [
+            "kml", "kmz", "dxf", "gpkg", "shp", "zip", "csv", "tsv", "txt",
+            "00t", "bmf", "str", "dtm", "mdl", "ecw", "geojson", "json"
+        ]
         let safeExt = supported.contains(ext) ? ext : "kml"
         let displayName = sourceURL.deletingPathExtension().lastPathComponent
         let destURL = layersDir.appendingPathComponent("\(layerId).\(safeExt)")
@@ -399,7 +493,7 @@ final class MapRepository {
         }
         try fm.copyItem(at: sourceURL, to: destURL)
 
-        // Copy sidecar files if accessible alongside SHP or ECW
+        // Copy sidecar files if accessible alongside SHP, ECW, or Surpac DTM
         if safeExt == "shp" {
             for sideExt in ["dbf", "prj", "shx"] {
                 let srcSide = sourceURL.deletingPathExtension().appendingPathExtension(sideExt)
@@ -414,8 +508,24 @@ final class MapRepository {
                     try? fm.copyItem(at: srcSide, to: destURL.deletingPathExtension().appendingPathExtension(sideExt))
                 }
             }
+        } else if safeExt == "dtm" {
+            let srcStr = sourceURL.deletingPathExtension().appendingPathExtension("str")
+            if fm.fileExists(atPath: srcStr.path) {
+                try? fm.copyItem(at: srcStr, to: destURL.deletingPathExtension().appendingPathExtension("str"))
+            }
         }
         return (layerId, displayName.isEmpty ? "Layer GIS" : displayName, destURL)
+    }
+
+    func attachCompanionStrFile(from sourceStrURL: URL, toStagedDtmURL dtmURL: URL) throws -> URL {
+        let accessed = sourceStrURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceStrURL.stopAccessingSecurityScopedResource() } }
+        let destStr = dtmURL.deletingPathExtension().appendingPathExtension("str")
+        if fm.fileExists(atPath: destStr.path) {
+            try fm.removeItem(at: destStr)
+        }
+        try fm.copyItem(at: sourceStrURL, to: destStr)
+        return destStr
     }
 
     func finalizeKmlOrKmzImport(
@@ -502,11 +612,15 @@ final class MapRepository {
             isVisible: true,
             featureCount: doc.features.count,
             createdAt: now,
+            opacity: 1.0,
+            zOrder: 0,
+            showLabels: true,
             document: vectorDoc
         )
 
         lock.lock()
         snapshot.layers.insert(record, at: 0)
+        normalizeLayerOrderLocked(mapId: map.id)
         updateMapCountsLocked(mapId: map.id)
         saveLocked()
         lock.unlock()
@@ -537,7 +651,10 @@ final class MapRepository {
         displayName: String,
         stagedURL: URL,
         format: GisLayerFormat,
-        utmZone: IndonesiaUtmZone
+        utmZone: IndonesiaUtmZone,
+        companionStrURL: URL? = nil,
+        initialOpacity: Double = 1.0,
+        initialVisible: Bool = true
     ) throws -> (layer: KmlLayerRecord, importedPoints: Int, vectorFeatureCount: Int) {
         let doc: KmlDocument
         switch format {
@@ -550,10 +667,18 @@ final class MapRepository {
         case .csv:
             doc = try CsvPointsParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName)
         case .vulcan00t:
-            doc = try VulcanTriangulationParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName)
+            doc = try VulcanTriangulationParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName, layerId: layerId)
+        case .vulcanBmf:
+            doc = try VulcanBlockModelParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName, layerId: layerId)
+        case .surpacStr:
+            doc = try SurpacParser.parseStrFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName, layerId: layerId).document
+        case .surpacDtm:
+            doc = try SurpacParser.parseDtmFile(at: stagedURL, companionStrURL: companionStrURL, utmZone: utmZone, fallbackName: displayName, layerId: layerId).document
+        case .surpacMdl:
+            doc = try SurpacParser.parseMdlFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName, layerId: layerId).document
         case .ecw:
             doc = try EcwRasterParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName).document
-        case .geoJson:
+        case .geoJson, .contour:
             doc = try GeoJsonAndCsvIO.parseGeoJson(at: stagedURL, fallbackName: displayName)
         default:
             let mediaDir = layersDir.appendingPathComponent("media_\(layerId)", isDirectory: true)
@@ -567,19 +692,85 @@ final class MapRepository {
             mapId: map.id,
             name: displayName,
             filePath: stagedURL.path,
-            isVisible: true,
+            isVisible: initialVisible,
             featureCount: doc.features.count,
             createdAt: now,
+            opacity: initialOpacity,
+            zOrder: 0,
+            showLabels: true,
             document: doc
         )
 
         lock.lock()
         snapshot.layers.insert(record, at: 0)
+        normalizeLayerOrderLocked(mapId: map.id)
         updateMapCountsLocked(mapId: map.id)
         saveLocked()
         lock.unlock()
 
         return (record, 0, doc.features.count)
+    }
+
+    /// Saves a generated GeoTIFF DEM Contour layer cleanly as GeoJSON so it persists across restarts.
+    func saveGeneratedContourLayer(
+        map: PdfMapRecord,
+        document: KmlDocument,
+        title: String
+    ) throws -> KmlLayerRecord {
+        let layerId = UUID().uuidString
+        let destURL = layersDir.appendingPathComponent("\(layerId)_contour.geojson")
+
+        var fcFeatures: [[String: Any]] = []
+        for feat in document.features {
+            for geom in feat.geometries {
+                if case .lineString(let coords) = geom, coords.count >= 2 {
+                    var props: [String: Any] = [
+                        "name": feat.name,
+                        "description": feat.description
+                    ]
+                    for (k, v) in feat.attributes { props[k] = v }
+                    let ring = coords.map { [$0.longitude, $0.latitude, $0.altitude ?? 0] }
+                    fcFeatures.append([
+                        "type": "Feature",
+                        "properties": props,
+                        "geometry": [
+                            "type": "LineString",
+                            "coordinates": ring
+                        ]
+                    ])
+                }
+            }
+        }
+        let fc: [String: Any] = [
+            "type": "FeatureCollection",
+            "name": title,
+            "features": fcFeatures
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: fc, options: [])
+        try jsonData.write(to: destURL, options: .atomic)
+
+        let now = Date().timeIntervalSince1970
+        let record = KmlLayerRecord(
+            id: layerId,
+            mapId: map.id,
+            name: title,
+            filePath: destURL.path,
+            isVisible: true,
+            featureCount: document.features.count,
+            createdAt: now,
+            opacity: 0.92,
+            zOrder: 0,
+            showLabels: true,
+            document: document
+        )
+
+        lock.lock()
+        snapshot.layers.insert(record, at: 0)
+        normalizeLayerOrderLocked(mapId: map.id)
+        updateMapCountsLocked(mapId: map.id)
+        saveLocked()
+        lock.unlock()
+        return record
     }
 
     func toggleLayerVisibility(layerId: String, isVisible: Bool) {
@@ -591,6 +782,44 @@ final class MapRepository {
         }
     }
 
+    func updateLayerOpacity(layerId: String, opacity: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let idx = snapshot.layers.firstIndex(where: { $0.id == layerId }) {
+            snapshot.layers[idx].opacity = min(max(opacity, 0.05), 1.0)
+            saveLocked()
+        }
+    }
+
+    func updateLayerShowLabels(layerId: String, showLabels: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let idx = snapshot.layers.firstIndex(where: { $0.id == layerId }) {
+            snapshot.layers[idx].showLabels = showLabels
+            saveLocked()
+        }
+    }
+
+    func reorderLayers(mapId: String, orderedIds: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        let orderMap = Dictionary(uniqueKeysWithValues: orderedIds.enumerated().map { ($0.element, $0.offset) })
+        for i in 0..<snapshot.layers.count where snapshot.layers[i].mapId == mapId {
+            if let ord = orderMap[snapshot.layers[i].id] {
+                snapshot.layers[i].zOrder = ord
+            }
+        }
+        saveLocked()
+    }
+
+    private func normalizeLayerOrderLocked(mapId: String) {
+        var idx = 0
+        for i in 0..<snapshot.layers.count where snapshot.layers[i].mapId == mapId {
+            snapshot.layers[i].zOrder = idx
+            idx += 1
+        }
+    }
+
     func deleteLayer(_ layer: KmlLayerRecord) {
         lock.lock()
         defer { lock.unlock() }
@@ -598,6 +827,7 @@ final class MapRepository {
         try? fm.removeItem(atPath: layer.filePath + ".utm")
         let mediaDir = layersDir.appendingPathComponent("media_\(layer.id)", isDirectory: true)
         try? fm.removeItem(at: mediaDir)
+        Mining3DLayerStore.shared.remove(forLayerId: layer.id)
 
         snapshot.layers.removeAll { $0.id == layer.id }
         let linked = snapshot.placemarks.filter { $0.sourceLayerId == layer.id }

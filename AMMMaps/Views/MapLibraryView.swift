@@ -69,7 +69,7 @@ struct MapLibraryView: View {
                                     }
                                 }
 
-                                Text("AMM Maps v4.0.0 (\(isIPad ? "iPad Pro GIS" : "iOS Universal")) • PT Antareja Mahada Makmur • Fitra Berlian")
+                                Text("AMM Maps v4.1.0 (\(isIPad ? "iPad Pro GIS + 3D Mining" : "iOS Universal")) • PT Antareja Mahada Makmur • Fitra Berlian")
                                     .font(.caption2)
                                     .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
                                     .frame(maxWidth: .infinity)
@@ -83,16 +83,16 @@ struct MapLibraryView: View {
                 }
             }
 
-            // Floating Action Buttons (+ GIS / + GeoPDF/TIFF)
+            // Floating Action Buttons (+ GIS/QGIS/3D / + GeoPDF/TIFF/ECW)
             HStack(spacing: 10) {
                 if isIPad {
                     Button {
                         showGisVectorPicker = true
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "square.3.layers.3d.down.right")
+                            Image(systemName: "cube.transparent.fill")
                                 .font(.system(size: 15, weight: .bold))
-                            Text("Buka GPKG / SHP / 00T / ECW")
+                            Text("Buka QGIS / 00T / BMF / Surpac")
                                 .font(.subheadline.weight(.semibold))
                         }
                         .foregroundColor(.white)
@@ -112,7 +112,7 @@ struct MapLibraryView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "plus")
                             .font(.system(size: 16, weight: .bold))
-                        Text(isIPad ? "Impor GeoPDF / TIFF" : "Impor GeoPDF")
+                        Text(isIPad ? "Impor PDF / TIFF / ECW" : "Impor GeoPDF")
                             .font(.subheadline.weight(.semibold))
                     }
                     .foregroundColor(.white)
@@ -137,6 +137,9 @@ struct MapLibraryView: View {
             DocumentFilePicker(mode: .vectorLayer) { url in
                 viewModel.importVectorFile(from: url)
             }
+        }
+        .sheet(item: $viewModel.activeQgisProjectSession) { session in
+            QgisProjectRelinkerSheet(viewModel: viewModel, session: session, isDark: isDark)
         }
         .sheet(isPresented: $showHandoffPicker) {
             DocumentFilePicker(mode: .handoffSession) { url in
@@ -196,7 +199,7 @@ struct MapLibraryView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(isIPad ? "AMM Maps Pro v4.0 (iPad GIS)" : "AMM Maps v4.0")
+                Text(isIPad ? "AMM Maps Pro v4.1 (iPad GIS)" : "AMM Maps v4.1")
                     .font(.headline.weight(.bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -548,7 +551,7 @@ struct AboutAppSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showMailFallbackAlert = false
 
-    private let appVersion = "4.0.0"
+    private let appVersion = "4.1.0"
     private var isIPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {

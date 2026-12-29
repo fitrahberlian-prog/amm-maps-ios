@@ -742,6 +742,24 @@ struct LayersAndPointsSheet: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
 
+                HStack {
+                    Label("Tampilkan Label Nama di Peta", systemImage: viewModel.showMapLabels ? "tag.fill" : "tag.slash")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(AMMTheme.onSurface(isDark: isDark))
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { viewModel.showMapLabels },
+                        set: { viewModel.setShowMapLabels($0) }
+                    ))
+                    .labelsHidden()
+                    .tint(AMMTheme.fabPrimary(isDark: isDark))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.6))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 16)
+
                 if selectedTab == 0 {
                     TextField("Cari nama titik, grade, assay...", text: $searchQuery)
                         .textFieldStyle(.roundedBorder)

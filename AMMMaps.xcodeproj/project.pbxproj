@@ -45,6 +45,14 @@
 		CDBA9FA040330260EB6E071A /* GeoJsonAndCsvExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAAF801FBD0F709A84A1D5BE /* GeoJsonAndCsvExporter.swift */; };
 		BAC3D4811679B99E4380B8A1 /* QgisPanelsAndSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CC46E9AFFAB0EF3AD1EFFD3 /* QgisPanelsAndSheets.swift */; };
 		E17AD8ADB23E2FA290D1F60A /* IPadQgisWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C09455DAE81E60A764E6AB89 /* IPadQgisWorkspaceView.swift */; };
+		41A100010000000000000001 /* Mining3DModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100010000000000000001 /* Mining3DModels.swift */; };
+		41A100020000000000000002 /* VulzContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100020000000000000002 /* VulzContainer.swift */; };
+		41A100030000000000000003 /* VulcanBlockModelParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100030000000000000003 /* VulcanBlockModelParser.swift */; };
+		41A100040000000000000004 /* SurpacParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100040000000000000004 /* SurpacParser.swift */; };
+		41A100050000000000000005 /* EcwWaveletDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100050000000000000005 /* EcwWaveletDecoder.swift */; };
+		41A100060000000000000006 /* GeoTiffTerrainAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100060000000000000006 /* GeoTiffTerrainAnalyzer.swift */; };
+		41A100070000000000000007 /* QgisProjectParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100070000000000000007 /* QgisProjectParser.swift */; };
+		41A100080000000000000008 /* Mining3DSceneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B100080000000000000008 /* Mining3DSceneView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -88,6 +96,14 @@
 		EAAF801FBD0F709A84A1D5BE /* GeoJsonAndCsvExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoJsonAndCsvExporter.swift; sourceTree = "<group>"; };
 		3CC46E9AFFAB0EF3AD1EFFD3 /* QgisPanelsAndSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QgisPanelsAndSheets.swift; sourceTree = "<group>"; };
 		C09455DAE81E60A764E6AB89 /* IPadQgisWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadQgisWorkspaceView.swift; sourceTree = "<group>"; };
+		41B100010000000000000001 /* Mining3DModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mining3DModels.swift; sourceTree = "<group>"; };
+		41B100020000000000000002 /* VulzContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VulzContainer.swift; sourceTree = "<group>"; };
+		41B100030000000000000003 /* VulcanBlockModelParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VulcanBlockModelParser.swift; sourceTree = "<group>"; };
+		41B100040000000000000004 /* SurpacParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurpacParser.swift; sourceTree = "<group>"; };
+		41B100050000000000000005 /* EcwWaveletDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EcwWaveletDecoder.swift; sourceTree = "<group>"; };
+		41B100060000000000000006 /* GeoTiffTerrainAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoTiffTerrainAnalyzer.swift; sourceTree = "<group>"; };
+		41B100070000000000000007 /* QgisProjectParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QgisProjectParser.swift; sourceTree = "<group>"; };
+		41B100080000000000000008 /* Mining3DSceneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mining3DSceneView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -155,6 +171,7 @@
 				1C2D85B75C647589740CAAD2 /* AvenzaSymbol.swift */,
 				686E5103D4E0F559B4B2C5E8 /* MapModels.swift */,
 				BE755BCB3055CD68356E7D37 /* QgisDigitizeModels.swift */,
+				41B100010000000000000001 /* Mining3DModels.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -184,6 +201,12 @@
 				A8CCBD0F984F7555D64F7191 /* VulcanTriangulationParser.swift */,
 				CD961BA97B9AFF17C5ED4F12 /* EcwRasterParser.swift */,
 				EAAF801FBD0F709A84A1D5BE /* GeoJsonAndCsvExporter.swift */,
+				41B100020000000000000002 /* VulzContainer.swift */,
+				41B100030000000000000003 /* VulcanBlockModelParser.swift */,
+				41B100040000000000000004 /* SurpacParser.swift */,
+				41B100050000000000000005 /* EcwWaveletDecoder.swift */,
+				41B100060000000000000006 /* GeoTiffTerrainAnalyzer.swift */,
+				41B100070000000000000007 /* QgisProjectParser.swift */,
 			);
 			path = Parsers;
 			sourceTree = "<group>";
@@ -215,6 +238,7 @@
 				71D6CBF31890ECB4CE764411 /* Theme.swift */,
 				3CC46E9AFFAB0EF3AD1EFFD3 /* QgisPanelsAndSheets.swift */,
 				C09455DAE81E60A764E6AB89 /* IPadQgisWorkspaceView.swift */,
+				41B100080000000000000008 /* Mining3DSceneView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";

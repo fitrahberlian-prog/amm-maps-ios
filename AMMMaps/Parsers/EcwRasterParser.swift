@@ -26,7 +26,24 @@ enum EcwRasterParser {
         fallbackName: String
     ) throws -> (document: KmlDocument, metadata: EcwMetadata) {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        var meta = parseBinaryHeader(data: data) ?? EcwMetadata()
+        var meta: EcwMetadata
+        if let hdr = try? EcwWaveletDecoder.parseHeader(data: data) {
+            meta = EcwMetadata(
+                version: hdr.version,
+                width: hdr.width,
+                height: hdr.height,
+                bands: hdr.bands,
+                cellSizeX: abs(hdr.cellSizeX),
+                cellSizeY: abs(hdr.cellSizeY),
+                originX: hdr.originX,
+                originY: hdr.originY,
+                datum: hdr.datum.isEmpty ? "WGS84" : hdr.datum,
+                projection: hdr.projection,
+                epsgCode: hdr.epsgCode
+            )
+        } else {
+            meta = parseBinaryHeader(data: data) ?? EcwMetadata()
+        }
 
         // Merge companion .ers or .eww world file if available
         let base = url.deletingPathExtension()
@@ -53,15 +70,15 @@ enum EcwRasterParser {
 
         var attrs: [String: String] = [
             "_format": "ECW",
-            "Format": "ERDAS ECW v\(meta.version)",
-            "Dimensi Piksel": meta.width > 0 ? "\(meta.width) × \(meta.height) px" : "Tidak terdeteksi",
+            "Format": "ERDAS ECW v\(meta.version) (Auto-Decoder Aktif)",
+            "Dimensi Asli": meta.width > 0 ? "\(meta.width) × \(meta.height) px" : "Tidak terdeteksi",
             "Bands": "\(meta.bands)",
             "Datum": meta.datum,
             "Proyeksi": meta.projection,
             "EPSG": "EPSG:\(epsg)",
             "Cell Size": (meta.cellSizeX != 0) ? String(format: "%.4f × %.4f", abs(meta.cellSizeX), abs(meta.cellSizeY)) : "--",
             "Origin X/Y": String(format: "%.2f, %.2f", meta.originX, meta.originY),
-            "Catatan Codec": "Footprint & metadata ECW terdeteksi. Untuk tampilan piksel penuh tanpa lisensi Hexagon ECW SDK, konversi di QGIS: gdal_translate -of GTiff input.ecw output.tif"
+            "Status Konversi": "Otomatis dikonversi ke GeoTIFF lokal oleh mesin wavelet AMM Maps (tanpa QGIS)"
         ]
 
         var geoms: [KmlGeometry] = []
@@ -86,7 +103,7 @@ enum EcwRasterParser {
         }
 
         let feat = KmlFeature(
-            name: "\(fallbackName) (ECW Footprint)",
+            name: "\(fallbackName) (ECW)",
             description: "ERDAS ECW v\(meta.version) • \(meta.width)×\(meta.height) px • \(meta.projection)",
             folderPath: fallbackName,
             style: style,

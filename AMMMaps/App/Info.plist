@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>4.0.0</string>
+	<string>4.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>400</string>
+	<string>410</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>whatsapp</string>
@@ -105,6 +105,12 @@
 				<string>com.geofield.maps.gpkg</string>
 				<string>com.geofield.maps.shp</string>
 				<string>com.geofield.maps.vulcan00t</string>
+				<string>com.geofield.maps.vulcanbmf</string>
+				<string>com.geofield.maps.surpacstr</string>
+				<string>com.geofield.maps.surpacdtm</string>
+				<string>com.geofield.maps.surpacmdl</string>
+				<string>com.geofield.maps.qgs</string>
+				<string>com.geofield.maps.qgz</string>
 				<string>com.geofield.maps.ecw</string>
 				<string>com.geofield.maps.ammproj</string>
 				<string>public.comma-separated-values-text</string>
@@ -231,6 +237,108 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>ecw</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.vulcanbmf</string>
+			<key>UTTypeDescription</key>
+			<string>Maptek Vulcan Block Model (BMF)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>bmf</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.surpacstr</string>
+			<key>UTTypeDescription</key>
+			<string>GEOVIA Surpac String File (STR)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>str</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.surpacdtm</string>
+			<key>UTTypeDescription</key>
+			<string>GEOVIA Surpac DTM Wireframe (DTM)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>dtm</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.surpacmdl</string>
+			<key>UTTypeDescription</key>
+			<string>GEOVIA Surpac Block Model (MDL)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mdl</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.qgs</string>
+			<key>UTTypeDescription</key>
+			<string>QGIS Project XML (QGS)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.xml</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>qgs</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.qgz</string>
+			<key>UTTypeDescription</key>
+			<string>QGIS Compressed Project (QGZ)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>qgz</string>
 				</array>
 			</dict>
 		</dict>

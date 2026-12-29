@@ -20,6 +20,7 @@ struct InteractiveOsmMapView: View {
     var digitizedFeatures: [DigitizedFeature] = []
     var showDigitizedFeatures: Bool = true
     var digitizeDraftVertices: [GeoPoint] = []
+    var showLabels: Bool = true
 
     let onCrosshairChanged: (GeoPoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
@@ -239,46 +240,69 @@ struct InteractiveOsmMapView: View {
     }
 
     private func drawVectorLayers(context: inout GraphicsContext, size: CGSize) {
-        for layer in kmlLayers where layer.isVisible {
-            for feat in layer.document?.features ?? [] {
-                for geom in feat.geometries {
-                    switch geom {
-                    case .polygon(let outer, let inners):
-                        var path = Path()
-                        let outerPts = outer.map { geoToScreen($0, size: size) }
-                        if outerPts.count >= 3 {
-                            path.move(to: outerPts[0])
-                            for p in outerPts.dropFirst() { path.addLine(to: p) }
-                            path.closeSubpath()
-                        }
-                        for ring in inners {
-                            let pts = ring.map { geoToScreen($0, size: size) }
-                            if pts.count >= 3 {
-                                path.move(to: pts[0])
-                                for p in pts.dropFirst() { path.addLine(to: p) }
+        let orderedLayers = kmlLayers.reversed()
+        let placemarkSourceIds = Set(placemarks.compactMap { $0.sourceLayerId })
+
+        for layer in orderedLayers where layer.isVisible && layer.opacity > 0.01 {
+            guard let features = layer.document?.features else { continue }
+            let layerAlpha = layer.opacity
+            let allowLayerLabels = showLabels && layer.showLabels
+            let skipPurePoints = placemarkSourceIds.contains(layer.id)
+
+            context.drawLayer { layerCtx in
+                layerCtx.opacity = layerAlpha
+                for feat in features {
+                    if skipPurePoints && feat.isPurePoint { continue }
+                    for geom in feat.geometries {
+                        switch geom {
+                        case .polygon(let outer, let inners):
+                            var path = Path()
+                            let outerPts = outer.map { geoToScreen($0, size: size) }
+                            if outerPts.count >= 3 {
+                                path.move(to: outerPts[0])
+                                for p in outerPts.dropFirst() { path.addLine(to: p) }
                                 path.closeSubpath()
                             }
+                            for ring in inners {
+                                let pts = ring.map { geoToScreen($0, size: size) }
+                                if pts.count >= 3 {
+                                    path.move(to: pts[0])
+                                    for p in pts.dropFirst() { path.addLine(to: p) }
+                                    path.closeSubpath()
+                                }
+                            }
+                            if feat.style.polyFill {
+                                layerCtx.fill(path, with: .color(Color(argb: feat.style.polyColorArgb)), style: FillStyle(eoFill: true))
+                            }
+                            if feat.style.polyOutline {
+                                layerCtx.stroke(path, with: .color(Color(argb: feat.style.lineColorArgb)), lineWidth: max(1.0, min(feat.style.lineWidth, 6.0)))
+                            }
+                        case .lineString(let coords):
+                            let pts = coords.map { geoToScreen($0, size: size) }
+                            if pts.count >= 2 {
+                                var path = Path()
+                                path.move(to: pts[0])
+                                for p in pts.dropFirst() { path.addLine(to: p) }
+                                layerCtx.stroke(path, with: .color(Color(argb: feat.style.lineColorArgb)), lineWidth: max(1.2, min(feat.style.lineWidth, 6.0)))
+                                if allowLayerLabels && feat.attributes["_isIndexContour"] == "true", !feat.name.isEmpty {
+                                    let mid = pts[pts.count / 2]
+                                    if mid.x >= 0 && mid.x <= size.width && mid.y >= 0 && mid.y <= size.height {
+                                        let lbl = Text(feat.name).font(.system(size: 9.5, weight: .bold)).foregroundColor(isDark ? Color(hex: 0xFDE68A) : Color(hex: 0x78350F))
+                                        layerCtx.draw(lbl, at: CGPoint(x: mid.x, y: mid.y - 6), anchor: .bottom)
+                                    }
+                                }
+                            }
+                        case .point(let pt):
+                            let sp = geoToScreen(pt, size: size)
+                            let r: CGFloat = 4.5
+                            let circle = Path(ellipseIn: CGRect(x: sp.x - r, y: sp.y - r, width: r * 2, height: r * 2))
+                            layerCtx.fill(circle, with: .color(Color(argb: feat.style.iconColorArgb)))
+                            layerCtx.stroke(circle, with: .color(.white), lineWidth: 1.2)
+                            if allowLayerLabels && !feat.name.isEmpty {
+                                let label = Text(feat.name).font(.system(size: 10, weight: .semibold)).foregroundColor(isDark ? .white : Color(hex: 0x0F172A))
+                                layerCtx.draw(label, at: CGPoint(x: sp.x, y: sp.y - 11), anchor: .bottom)
+                            }
                         }
-                        if feat.style.polyFill {
-                            context.fill(path, with: .color(Color(argb: feat.style.polyColorArgb)), style: FillStyle(eoFill: true))
-                        }
-                        if feat.style.polyOutline {
-                            context.stroke(path, with: .color(Color(argb: feat.style.lineColorArgb)), lineWidth: max(1.2, min(feat.style.lineWidth, 6.0)))
-                        }
-                    case .lineString(let coords):
-                        let pts = coords.map { geoToScreen($0, size: size) }
-                        if pts.count >= 2 {
-                            var path = Path()
-                            path.move(to: pts[0])
-                            for p in pts.dropFirst() { path.addLine(to: p) }
-                            context.stroke(path, with: .color(Color(argb: feat.style.lineColorArgb)), lineWidth: max(1.5, min(feat.style.lineWidth, 6.0)))
-                        }
-                    case .point(let pt):
-                        let sp = geoToScreen(pt, size: size)
-                        let r: CGFloat = 4.5
-                        let circle = Path(ellipseIn: CGRect(x: sp.x - r, y: sp.y - r, width: r * 2, height: r * 2))
-                        context.fill(circle, with: .color(Color(argb: feat.style.iconColorArgb)))
-                        context.stroke(circle, with: .color(.white), lineWidth: 1.2)
                     }
                 }
             }
@@ -287,6 +311,7 @@ struct InteractiveOsmMapView: View {
 
     private func drawPlacemarks(context: inout GraphicsContext, size: CGSize) {
         let hiddenLayerIds = Set(kmlLayers.filter { !$0.isVisible }.map { $0.id })
+        let mutedLabelLayerIds = Set(kmlLayers.filter { !$0.showLabels }.map { $0.id })
 
         for pm in placemarks {
             if let src = pm.sourceLayerId, hiddenLayerIds.contains(src) { continue }
@@ -295,7 +320,7 @@ struct InteractiveOsmMapView: View {
 
             let isSelected = (pm.id == selectedPlacemarkId)
             let sym = AvenzaSymbolCatalog.byId(pm.symbolId)
-            let iconSize: CGFloat = isSelected ? 40 : 32
+            let iconBaseHeight: CGFloat = isSelected ? 42 : 34
 
             if isSelected {
                 let halo = Path(ellipseIn: CGRect(x: sp.x - 16, y: sp.y - 16, width: 32, height: 32))
@@ -303,13 +328,22 @@ struct InteractiveOsmMapView: View {
                 context.stroke(halo, with: .color(AMMTheme.amberAccent), lineWidth: 2)
             }
 
+            var renderedHalfHeight: CGFloat = iconBaseHeight / 2
             if let uiImg = AvenzaIconCache.shared.image(for: sym.id) {
+                let aspect = (uiImg.size.height > 0) ? (uiImg.size.width / uiImg.size.height) : 1.0
                 let drawRect: CGRect
                 switch sym.anchor {
                 case .bottomCenter:
-                    drawRect = CGRect(x: sp.x - iconSize / 2, y: sp.y - iconSize, width: iconSize, height: iconSize)
+                    let drawH = iconBaseHeight
+                    let drawW = iconBaseHeight * aspect
+                    drawRect = CGRect(x: sp.x - drawW / 2, y: sp.y - drawH, width: drawW, height: drawH)
+                    renderedHalfHeight = 0
                 case .center:
-                    drawRect = CGRect(x: sp.x - iconSize / 2, y: sp.y - iconSize / 2, width: iconSize, height: iconSize)
+                    let maxDim: CGFloat = isSelected ? 36 : 28
+                    let drawW = aspect >= 1 ? maxDim : maxDim * aspect
+                    let drawH = aspect >= 1 ? maxDim / aspect : maxDim
+                    drawRect = CGRect(x: sp.x - drawW / 2, y: sp.y - drawH / 2, width: drawW, height: drawH)
+                    renderedHalfHeight = drawH / 2
                 }
                 context.draw(Image(uiImage: uiImg), in: drawRect)
             } else {
@@ -317,10 +351,12 @@ struct InteractiveOsmMapView: View {
                 let circle = Path(ellipseIn: CGRect(x: sp.x - r, y: sp.y - r, width: r * 2, height: r * 2))
                 context.fill(circle, with: .color(Color(hexString: pm.colorHex)))
                 context.stroke(circle, with: .color(.white), lineWidth: 2)
+                renderedHalfHeight = r
             }
 
-            if !pm.title.isEmpty {
-                let labelY = (sym.anchor == .bottomCenter) ? (sp.y + 8) : (sp.y + iconSize / 2 + 8)
+            let layerAllowsLabel = pm.sourceLayerId.map { !mutedLabelLayerIds.contains($0) } ?? true
+            if showLabels && layerAllowsLabel && !pm.title.isEmpty {
+                let labelY = (sym.anchor == .bottomCenter) ? (sp.y + 9) : (sp.y + renderedHalfHeight + 9)
                 let labelText = Text(pm.title)
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(.white)
@@ -432,7 +468,7 @@ struct InteractiveOsmMapView: View {
     }
 
     private func drawDigitizedLabel(context: inout GraphicsContext, text: String, at point: CGPoint, accent: Color) {
-        guard !text.isEmpty else { return }
+        guard showLabels, !text.isEmpty else { return }
         let labelText = Text(text)
             .font(.system(size: 10.5, weight: .bold))
             .foregroundColor(.white)

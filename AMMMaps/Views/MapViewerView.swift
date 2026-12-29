@@ -55,6 +55,7 @@ struct MapViewerView: View {
                     digitizedFeatures: viewModel.digitizedFeatures,
                     showDigitizedFeatures: viewModel.showDigitizedFeatures,
                     digitizeDraftVertices: viewModel.digitizeDraftVertices,
+                    showLabels: viewModel.showMapLabels,
                     onCrosshairChanged: { geo in
                         viewModel.crosshairGeo = geo
                         viewModel.scheduleHandoffBroadcast()
@@ -100,6 +101,7 @@ struct MapViewerView: View {
                     showDigitizedFeatures: viewModel.showDigitizedFeatures,
                     digitizeDraftVertices: viewModel.digitizeDraftVertices,
                     rasterOpacity: viewModel.rasterOpacity,
+                    showLabels: viewModel.showMapLabels,
                     onCrosshairChanged: { geo, pp in
                         viewModel.crosshairGeo = geo
                         latestCrosshairPagePoint = pp
@@ -469,6 +471,15 @@ struct MapViewerView: View {
                                 }
                             }
                         }
+                    }
+
+                    Button {
+                        viewModel.toggleMapLabels()
+                    } label: {
+                        Label(
+                            viewModel.showMapLabels ? "Sembunyikan Label Peta" : "Tampilkan Label Peta",
+                            systemImage: viewModel.showMapLabels ? "tag.slash" : "tag.fill"
+                        )
                     }
 
                     Button {

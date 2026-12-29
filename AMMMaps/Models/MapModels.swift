@@ -135,14 +135,67 @@ struct KmlLayerRecord: Identifiable, Codable, Equatable {
     var isVisible: Bool
     var featureCount: Int
     var createdAt: Double
+    var opacity: Double = 1.0
+    var zOrder: Int = 0
+    var showLabels: Bool = true
     var document: KmlDocument? = nil
 
     var format: GisLayerFormat {
         GisLayerFormat.detect(from: URL(fileURLWithPath: filePath))
     }
 
+    var supports3DViewer: Bool {
+        switch format {
+        case .vulcan00t, .vulcanBmf, .surpacStr, .surpacDtm, .surpacMdl:
+            return true
+        default:
+            return false
+        }
+    }
+
     enum CodingKeys: String, CodingKey {
-        case id, mapId, name, filePath, isVisible, featureCount, createdAt
+        case id, mapId, name, filePath, isVisible, featureCount, createdAt, opacity, zOrder, showLabels
+    }
+
+    init(
+        id: String,
+        mapId: String,
+        name: String,
+        filePath: String,
+        isVisible: Bool,
+        featureCount: Int,
+        createdAt: Double,
+        opacity: Double = 1.0,
+        zOrder: Int = 0,
+        showLabels: Bool = true,
+        document: KmlDocument? = nil
+    ) {
+        self.id = id
+        self.mapId = mapId
+        self.name = name
+        self.filePath = filePath
+        self.isVisible = isVisible
+        self.featureCount = featureCount
+        self.createdAt = createdAt
+        self.opacity = opacity
+        self.zOrder = zOrder
+        self.showLabels = showLabels
+        self.document = document
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        mapId = try c.decode(String.self, forKey: .mapId)
+        name = try c.decode(String.self, forKey: .name)
+        filePath = try c.decode(String.self, forKey: .filePath)
+        isVisible = try c.decode(Bool.self, forKey: .isVisible)
+        featureCount = try c.decode(Int.self, forKey: .featureCount)
+        createdAt = try c.decode(Double.self, forKey: .createdAt)
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
+        zOrder = try c.decodeIfPresent(Int.self, forKey: .zOrder) ?? 0
+        showLabels = try c.decodeIfPresent(Bool.self, forKey: .showLabels) ?? true
+        document = nil
     }
 }
 

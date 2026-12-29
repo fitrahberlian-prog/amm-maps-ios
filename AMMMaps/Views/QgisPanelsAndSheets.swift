@@ -822,3 +822,396 @@ struct ProExportOptionsSheet: View {
         .buttonStyle(.plain)
     }
 }
+
+// MARK: - 6. QGIS Raster Terrain Analysis Sheet (Hillshade & Marching Squares Contours from GeoTIFF)
+
+struct GeoTiffTerrainAnalysisSheet: View {
+    @ObservedObject var viewModel: MapViewModel
+    let isDark: Bool
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var azimuth: Double = 315.0
+    @State private var altitude: Double = 45.0
+    @State private var zFactor: Double = 1.5
+    @State private var contourInterval: Double = 5.0
+
+    private let contourPresets: [Double] = [1.0, 2.0, 5.0, 10.0, 25.0, 50.0]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    hillshadeCard
+                    contourCard
+                }
+                .padding(18)
+            }
+            .navigationTitle("Analisis Terrain GeoTIFF (QGIS)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tutup") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private var hillshadeCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Hillshade (Shaded Relief)", systemImage: "sun.haze.fill")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                if viewModel.activeHillshadeImage != nil {
+                    Toggle("Aktif", isOn: $viewModel.showHillshade)
+                        .labelsHidden()
+                        .tint(AMMTheme.fabPrimary(isDark: isDark))
+                }
+            }
+
+            Text("Menghitung bayangan lereng topografi dari GeoTIFF DEM menggunakan algoritma Horn 3×3 dan menampilkannya langsung di atas peta.")
+                .font(.caption)
+                .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
+
+            VStack(spacing: 8) {
+                HStack {
+                    Text("Azimuth Matahari: \(Int(azimuth))°")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Text("315° = Barat Laut")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                Slider(value: $azimuth, in: 0...360, step: 5)
+
+                HStack {
+                    Text("Ketinggian Matahari (Altitude): \(Int(altitude))°")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                }
+                Slider(value: $altitude, in: 10...85, step: 5)
+
+                HStack {
+                    Text("Z-Factor (Penekanan Relief): \(String(format: "%.1fx", zFactor))")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                }
+                Slider(value: $zFactor, in: 0.5...5.0, step: 0.5)
+
+                if viewModel.activeHillshadeImage != nil {
+                    HStack {
+                        Text("Opasitas Overlay: \(Int(viewModel.hillshadeOpacity * 100))%")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                    }
+                    Slider(value: $viewModel.hillshadeOpacity, in: 0.15...0.95)
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    dismiss()
+                    viewModel.generateGeoTiffHillshade(azimuth: azimuth, altitude: altitude, zFactor: zFactor)
+                } label: {
+                    Label("Buat Hillshade", systemImage: "sparkles")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(AMMTheme.fabPrimary(isDark: isDark))
+
+                if viewModel.activeHillshadeImage != nil {
+                    Button(role: .destructive) {
+                        viewModel.clearHillshade()
+                    } label: {
+                        Text("Hapus")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 14)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(14)
+        .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var contourCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Ekstraksi Garis Kontur (Marching Squares)", systemImage: "lines.measurement.horizontal")
+                .font(.subheadline.weight(.bold))
+
+            Text("Menghasilkan layer vektor garis kontur elevasi otomatis dari GeoTIFF lengkap dengan Kontur Indeks (setiap kelipatan 5 interval) & label elevasi.")
+                .font(.caption)
+                .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(contourPresets, id: \.self) { val in
+                        Button {
+                            contourInterval = val
+                        } label: {
+                            Text("\(Int(val)) m")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(contourInterval == val ? Color(hex: 0xB45309) : AMMTheme.surface(isDark: isDark))
+                                .foregroundColor(contourInterval == val ? .white : AMMTheme.onSurface(isDark: isDark))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Button {
+                dismiss()
+                viewModel.generateGeoTiffContours(intervalMeters: contourInterval)
+            } label: {
+                Label("Buat Layer Kontur Interval \(Int(contourInterval))m", systemImage: "plus.circle.fill")
+                    .font(.subheadline.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color(hex: 0xB45309))
+        }
+        .padding(14)
+        .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+// MARK: - 7. QGIS Project (.qgs / .qgz) Interactive Layer Relinker Pop-up
+
+struct QgisProjectRelinkerSheet: View {
+    @ObservedObject var viewModel: MapViewModel
+    let session: QgisProjectSession
+    let isDark: Bool
+
+    @State private var pickingLayerId: String? = nil
+
+    private var activeSession: QgisProjectSession {
+        viewModel.activeQgisProjectSession ?? session
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                projectHeaderBanner
+
+                List {
+                    Section {
+                        ForEach(activeSession.localFileLayers) { layer in
+                            layerRelinkRow(layer)
+                        }
+                    } header: {
+                        Text("File Asli yang Dibutuhkan (\(activeSession.linkedCount)/\(activeSession.localFileLayers.count) Terhubung)")
+                    } footer: {
+                        Text("Karena iPad menyimpan file di sandbox terpisah dari komputer/QGIS desktop, ketuk tombol 'Pilih File' pada tiap layer agar AMM Maps memuat file aslinya.")
+                    }
+
+                    let onlineLayers = activeSession.layers.filter(\.isOnlineBasemap)
+                    if !onlineLayers.isEmpty {
+                        Section("Basemap Online di Proyek (Otomatis via OSM)") {
+                            ForEach(onlineLayers) { l in
+                                HStack {
+                                    Image(systemName: "globe.asia.australia.fill")
+                                        .foregroundColor(Color(hex: 0x0284C7))
+                                    VStack(alignment: .leading) {
+                                        Text(l.name).font(.subheadline.weight(.semibold))
+                                        Text("Provider: \(l.provider.uppercased())").font(.caption2).foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    Text("Siap")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundColor(Color(hex: 0x10B981))
+                                }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+
+                bottomActionBar
+            }
+            .navigationTitle("Proyek QGIS: \(activeSession.projectTitle)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Batal") {
+                        viewModel.activeQgisProjectSession = nil
+                    }
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { pickingLayerId != nil },
+                set: { if !$0 { pickingLayerId = nil } }
+            )) {
+                DocumentFilePicker(mode: .anyGisFile) { url in
+                    if let lid = pickingLayerId {
+                        viewModel.linkQgisProjectLayer(layerId: lid, fileURL: url)
+                    }
+                    pickingLayerId = nil
+                }
+            }
+        }
+    }
+
+    private var projectHeaderBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "folder.badge.gearshape")
+                .font(.title2.weight(.bold))
+                .foregroundColor(Color(hex: 0x15803D))
+                .frame(width: 44, height: 44)
+                .background(Color(hex: 0x15803D).opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activeSession.projectTitle)
+                    .font(.headline.weight(.bold))
+                Text(activeSession.projectEpsg.map { "CRS Proyek: EPSG:\($0) • \(activeSession.layers.count) layer ditemukan" }
+                     ?? "\(activeSession.layers.count) layer ditemukan di file proyek QGIS")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.55))
+    }
+
+    private func layerRelinkRow(_ layer: QgisProjectLayerSpec) -> some View {
+        let isLinked = (layer.linkedFileURL != nil)
+        return HStack(spacing: 10) {
+            Text(layer.detectedFormat.rawValue)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Color(hex: layer.detectedFormat.badgeColorHex))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(layer.name)
+                    .font(.subheadline.weight(.bold))
+                Text("File dibutuhkan: \(layer.expectedFileName)")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                if let linked = layer.linkedFileURL {
+                    Text("✓ Terhubung: \(linked.lastPathComponent)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(Color(hex: 0x10B981))
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer()
+
+            Button {
+                pickingLayerId = layer.id
+            } label: {
+                Text(isLinked ? "Ganti" : "Pilih File")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(isLinked ? AMMTheme.surfaceVariant(isDark: isDark) : AMMTheme.fabPrimary(isDark: isDark))
+                    .foregroundColor(isLinked ? AMMTheme.onSurface(isDark: isDark) : .white)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var bottomActionBar: some View {
+        HStack(spacing: 10) {
+            if let nextMissing = activeSession.localFileLayers.first(where: { $0.linkedFileURL == nil }) {
+                Button {
+                    pickingLayerId = nextMissing.id
+                } label: {
+                    Label("Pilih '\(nextMissing.expectedFileName)'", systemImage: "doc.badge.plus")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Button {
+                viewModel.commitQgisProjectSession()
+            } label: {
+                Label("Muat Proyek (\(activeSession.linkedCount) Layer)", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(AMMTheme.fabPrimary(isDark: isDark))
+            .disabled(activeSession.linkedCount == 0)
+        }
+        .padding(14)
+        .background(AMMTheme.surface(isDark: isDark))
+    }
+}
+
+// MARK: - 8. Surpac DTM Companion .str Pairing Sheet
+
+struct SurpacCompanionStrSheet: View {
+    let pending: PendingSurpacDtmCompanion
+    let isDark: Bool
+    let onPickedStr: (URL) -> Void
+    let onCancel: () -> Void
+
+    @State private var showPicker = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Image(systemName: "cube.transparent.fill")
+                    .font(.system(size: 44))
+                    .foregroundColor(Color(hex: 0x0E7490))
+                    .padding(.top, 12)
+
+                Text("Pilih File Pasangan Surpac (.str)")
+                    .font(.headline.weight(.bold))
+
+                Text("File wireframe Surpac '\(pending.displayName).dtm' menyimpan indeks segitiga 3D, sedangkan koordinat titik (X, Y, Z) tersimpan di file pasangan '\(pending.suggestedStrName)'.\n\nKetuk tombol di bawah untuk memilih file .str pasangannya.")
+                    .font(.subheadline)
+                    .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+
+                Button {
+                    showPicker = true
+                } label: {
+                    Label("Pilih File '\(pending.suggestedStrName)'", systemImage: "folder.badge.plus")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(hex: 0x0E7490))
+                .padding(.horizontal, 18)
+
+                Spacer()
+            }
+            .navigationTitle("Pasangan Surpac DTM + STR")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Batal") { onCancel() }
+                }
+            }
+            .sheet(isPresented: $showPicker) {
+                DocumentFilePicker(mode: .anyGisFile) { url in
+                    onPickedStr(url)
+                }
+            }
+        }
+    }
+}
+

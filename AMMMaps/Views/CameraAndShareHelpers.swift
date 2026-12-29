@@ -46,11 +46,13 @@ struct ImagePickerSheet: UIViewControllerRepresentable {
     }
 }
 
-/// Document picker supporting GeoPDF/GeoTIFF maps, Pro GIS layers (GPKG, SHP, CSV, 00T, ECW, KMZ, KML, DXF, GeoJSON), and Continuity session files.
+/// Document picker supporting GeoPDF/GeoTIFF/ECW maps, Pro GIS & Mining layers (GPKG, SHP, CSV, 00T, BMF, STR, DTM, MDL, ECW, DXF, KMZ, KML, GeoJSON), QGIS Projects (.qgs/.qgz), and Continuity session files.
 struct DocumentFilePicker: UIViewControllerRepresentable {
     enum Mode {
-        case geoPdf         // PDF + GeoTIFF/TIFF raster maps
-        case vectorLayer    // KMZ, KML, DXF, GPKG, SHP, ZIP, CSV, 00T, ECW, GeoJSON
+        case geoPdf         // iPhone: PDF | iPad: PDF + GeoTIFF + ECW
+        case vectorLayer    // iPhone: KMZ/KML/DXF | iPad: + GPKG, SHP, CSV, 00T, BMF, STR, DTM, MDL, ECW, GeoJSON, QGS/QGZ
+        case qgisProject    // .qgs / .qgz QGIS Project
+        case anyGisFile     // Relinker / Companion .str picker
         case handoffSession // .ammproj Continuity snapshot
     }
 
@@ -67,11 +69,19 @@ struct DocumentFilePicker: UIViewControllerRepresentable {
         let types: [UTType]
         switch mode {
         case .geoPdf:
-            types = isIPad ? [.pdf, .tiff, .data, .item] : [.pdf]
+            if isIPad {
+                var list: [UTType] = [.pdf, .tiff, .data, .item]
+                for ext in ["ecw", "tif", "tiff"] {
+                    if let ut = UTType(filenameExtension: ext) { list.insert(ut, at: 0) }
+                }
+                types = list
+            } else {
+                types = [.pdf]
+            }
         case .vectorLayer:
             if isIPad {
                 var list: [UTType] = [.xml, .zip, .commaSeparatedText, .plainText, .json, .data, .item]
-                for ext in ["gpkg", "shp", "00t", "ecw", "kmz", "kml", "dxf", "geojson", "csv", "tif", "tiff"] {
+                for ext in ["gpkg", "shp", "00t", "bmf", "str", "dtm", "mdl", "ecw", "qgs", "qgz", "kmz", "kml", "dxf", "geojson", "csv", "tif", "tiff"] {
                     if let ut = UTType(filenameExtension: ext) { list.insert(ut, at: 0) }
                 }
                 types = list
@@ -82,6 +92,14 @@ struct DocumentFilePicker: UIViewControllerRepresentable {
                 }
                 types = list
             }
+        case .qgisProject:
+            var list: [UTType] = [.xml, .zip, .data, .item]
+            for ext in ["qgz", "qgs"] {
+                if let ut = UTType(filenameExtension: ext) { list.insert(ut, at: 0) }
+            }
+            types = list
+        case .anyGisFile:
+            types = [.item, .data]
         case .handoffSession:
             var list: [UTType] = [.json, .data, .item]
             if let ut = UTType(filenameExtension: "ammproj") { list.insert(ut, at: 0) }

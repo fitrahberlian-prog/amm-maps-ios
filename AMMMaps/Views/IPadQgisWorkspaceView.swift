@@ -17,6 +17,8 @@ struct IPadQgisWorkspaceView: View {
 
     @State private var showVectorPicker = false
     @State private var showRasterPicker = false
+    @State private var showQgisProjectPicker = false
+    @State private var showTerrainSheet = false
     @State private var showHandoffImportPicker = false
     @State private var showUtmZoneSheet = false
     @State private var showElevationSheet = false
@@ -43,6 +45,8 @@ struct IPadQgisWorkspaceView: View {
                 showRightDrawer: $showRightDrawer,
                 onImportVector: { showVectorPicker = true },
                 onImportRaster: { showRasterPicker = true },
+                onOpenQgisProject: { showQgisProjectPicker = true },
+                onOpenTerrainAnalysis: { showTerrainSheet = true },
                 onOpenStakeout: { showStakeoutSheet = true },
                 onOpenHandoff: { showHandoffSheet = true },
                 onOpenLocationSource: { showLocationSourceSheet = true },
@@ -61,12 +65,14 @@ struct IPadQgisWorkspaceView: View {
                         map: map,
                         isDark: isDark,
                         onImportVector: { showVectorPicker = true },
+                        onOpenQgisProject: { showQgisProjectPicker = true },
+                        onOpenTerrainAnalysis: { showTerrainSheet = true },
                         onOpenAttributeTable: {
                             rightDrawerTab = 0
                             withAnimation(.easeInOut(duration: 0.2)) { showRightDrawer = true }
                         }
                     )
-                    .frame(width: 296)
+                    .frame(width: 312)
                     .transition(.move(edge: .leading))
                     Divider()
                 }
@@ -107,6 +113,8 @@ struct IPadQgisWorkspaceView: View {
             isDark: isDark,
             showVectorPicker: $showVectorPicker,
             showRasterPicker: $showRasterPicker,
+            showQgisProjectPicker: $showQgisProjectPicker,
+            showTerrainSheet: $showTerrainSheet,
             showHandoffImportPicker: $showHandoffImportPicker,
             showUtmZoneSheet: $showUtmZoneSheet,
             showElevationSheet: $showElevationSheet,
@@ -204,6 +212,7 @@ struct IPadQgisWorkspaceView: View {
                 digitizedFeatures: viewModel.digitizedFeatures,
                 showDigitizedFeatures: viewModel.showDigitizedFeatures,
                 digitizeDraftVertices: viewModel.digitizeDraftVertices,
+                showLabels: viewModel.showMapLabels,
                 onCrosshairChanged: { geo in
                     viewModel.crosshairGeo = geo
                     viewModel.scheduleHandoffBroadcast()
@@ -248,6 +257,9 @@ struct IPadQgisWorkspaceView: View {
                 showDigitizedFeatures: viewModel.showDigitizedFeatures,
                 digitizeDraftVertices: viewModel.digitizeDraftVertices,
                 rasterOpacity: viewModel.rasterOpacity,
+                showLabels: viewModel.showMapLabels,
+                hillshadeOverlay: viewModel.showHillshade ? viewModel.activeHillshadeImage : nil,
+                hillshadeOpacity: viewModel.hillshadeOpacity,
                 onCrosshairChanged: { geo, pp in
                     viewModel.crosshairGeo = geo
                     latestCrosshairPagePoint = pp
@@ -361,6 +373,8 @@ private struct IPadQgisTopRibbon: View {
 
     let onImportVector: () -> Void
     let onImportRaster: () -> Void
+    let onOpenQgisProject: () -> Void
+    let onOpenTerrainAnalysis: () -> Void
     let onOpenStakeout: () -> Void
     let onOpenHandoff: () -> Void
     let onOpenLocationSource: () -> Void
@@ -426,7 +440,7 @@ private struct IPadQgisTopRibbon: View {
                     .foregroundColor(Color(hex: 0xA7F3D0))
                     .lineLimit(1)
             }
-            .frame(maxWidth: 210, alignment: .leading)
+            .frame(maxWidth: 185, alignment: .leading)
         }
     }
 
@@ -501,15 +515,15 @@ private struct IPadQgisTopRibbon: View {
     private var gisActionsGroup: some View {
         HStack(spacing: 5) {
             Menu {
-                Button {
-                    onImportVector()
-                } label: {
-                    Label("Impor Vektor / Mining (GPKG, SHP, CSV, 00T, ECW, DXF, KMZ, GeoJSON)", systemImage: "square.3.layers.3d.down.right")
+                Button(action: onImportVector) {
+                    Label("Impor Vektor / Mining 3D (00T, BMF, STR, DTM, MDL, GPKG, SHP, CSV, DXF, KMZ)", systemImage: "cube.transparent")
                 }
-                Button {
-                    onImportRaster()
-                } label: {
-                    Label("Buka Peta Raster Baru (GeoTIFF .tif / GeoPDF .pdf)", systemImage: "photo.on.rectangle.angled")
+                Button(action: onImportRaster) {
+                    Label("Buka Raster Baru (GeoTIFF .tif / ERDAS .ecw Auto-Convert / GeoPDF)", systemImage: "photo.on.rectangle.angled")
+                }
+                Divider()
+                Button(action: onOpenQgisProject) {
+                    Label("Buka Proyek QGIS (.qgs / .qgz)", systemImage: "folder.badge.gearshape")
                 }
             } label: {
                 HStack(spacing: 5) {
@@ -523,6 +537,25 @@ private struct IPadQgisTopRibbon: View {
                 .padding(.vertical, 6)
                 .background(Color(hex: 0x059669))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
+            if map.isRasterTiff {
+                ribbonBtn(
+                    icon: "mountain.2.fill",
+                    title: "Terrain",
+                    active: viewModel.showHillshade,
+                    activeColor: Color(hex: 0xB45309),
+                    action: onOpenTerrainAnalysis
+                )
+            }
+
+            ribbonBtn(
+                icon: viewModel.showMapLabels ? "tag.fill" : "tag.slash",
+                title: "Label",
+                active: viewModel.showMapLabels,
+                activeColor: Color(hex: 0x0284C7)
+            ) {
+                viewModel.toggleMapLabels()
             }
 
             Button(action: onOpenExport) {
@@ -573,6 +606,20 @@ private struct IPadQgisTopRibbon: View {
                 Button(action: onOpenLocationSource) {
                     Label("Sumber Lokasi (GPS iPad)", systemImage: "antenna.radiowaves.left.and.right")
                 }
+                Button(action: onOpenQgisProject) {
+                    Label("Buka Proyek QGIS (.qgs / .qgz)", systemImage: "folder.badge.gearshape")
+                }
+                if map.isRasterTiff {
+                    Button(action: onOpenTerrainAnalysis) {
+                        Label("Analisis Terrain (Hillshade & Kontur)", systemImage: "mountain.2.fill")
+                    }
+                }
+                Button {
+                    viewModel.toggleMapLabels()
+                } label: {
+                    Label(viewModel.showMapLabels ? "Sembunyikan Label Peta" : "Tampilkan Label Peta",
+                          systemImage: viewModel.showMapLabels ? "tag.slash" : "tag.fill")
+                }
                 if map.isOsmMap {
                     Menu("Basemap OSM") {
                         ForEach(OsmBasemapStyle.allCases, id: \.self) { style in
@@ -614,7 +661,7 @@ private struct IPadQgisTopRibbon: View {
                 }
                 Divider()
                 Button(action: onOpenAbout) {
-                    Label("Tentang AMM Maps v4.0", systemImage: "building.2")
+                    Label("Tentang AMM Maps v4.1", systemImage: "building.2")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -655,16 +702,28 @@ private struct IPadQgisTopRibbon: View {
     }
 }
 
-// MARK: - Left Collapsible QGIS Layer Tree / Placemarks / Digitizing Drawer
+// MARK: - Left Collapsible QGIS-Style Layer Tree / Placemarks / Digitizing Drawer
 
 private struct IPadQgisLeftDrawer: View {
     @ObservedObject var viewModel: MapViewModel
     let map: PdfMapRecord
     let isDark: Bool
     let onImportVector: () -> Void
+    let onOpenQgisProject: () -> Void
+    let onOpenTerrainAnalysis: () -> Void
     let onOpenAttributeTable: () -> Void
 
     @State private var selectedTab: Int = 0 // 0 = Layers, 1 = Titik, 2 = Digitasi
+    @State private var layerSearch: String = ""
+    @State private var expandedLayerIds: Set<String> = []
+
+    private var filteredLayers: [KmlLayerRecord] {
+        let q = layerSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return viewModel.kmlLayers }
+        return viewModel.kmlLayers.filter {
+            $0.name.lowercased().contains(q) || $0.format.rawValue.lowercased().contains(q)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -696,93 +755,78 @@ private struct IPadQgisLeftDrawer: View {
 
     private var layersTreeContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Base Raster / OSM Layer Card
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: map.isOsmMap ? "globe.asia.australia.fill" : (map.isRasterTiff ? "photo.fill" : "doc.richtext.fill"))
-                        .foregroundColor(AMMTheme.accent(isDark: isDark))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(map.isOsmMap ? "Basemap OpenStreetMap" : (map.isRasterTiff ? "Raster GeoTIFF" : "Base GeoPDF"))
-                            .font(.caption.weight(.bold))
-                        Text(map.name)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                }
-                if !map.isOsmMap {
-                    HStack(spacing: 6) {
-                        Text("Opasitas")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                        Slider(value: $viewModel.rasterOpacity, in: 0.15...1.0)
-                        Text("\(Int(viewModel.rasterOpacity * 100))%")
-                            .font(.caption2.monospacedDigit())
-                            .frame(width: 34)
-                    }
-                } else {
-                    Picker("Basemap", selection: Binding(
-                        get: { viewModel.osmBasemapStyle },
-                        set: { viewModel.setOsmBasemapStyle($0) }
-                    )) {
-                        ForEach(OsmBasemapStyle.allCases, id: \.self) { s in
-                            Text(s.label).tag(s)
-                        }
-                    }
-                    .pickerStyle(.menu)
+            // QGIS Layer Tree Quick Toolbar (Search + Global Labels + Add Layer + Open QGIS Project)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
                     .font(.caption)
+                    .foregroundColor(.secondary)
+                TextField("Filter layer...", text: $layerSearch)
+                    .font(.caption)
+                if !layerSearch.isEmpty {
+                    Button { layerSearch = "" } label: {
+                        Image(systemName: "xmark.circle.fill").font(.caption).foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(10)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .background(AMMTheme.surfaceVariant(isDark: isDark))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
 
-            // Built-in Digitized Layer Toggle
-            HStack {
+            // Global Labels & Digitizing Visibility Bar
+            HStack(spacing: 8) {
+                Button {
+                    viewModel.toggleMapLabels()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: viewModel.showMapLabels ? "checkmark.square.fill" : "square")
+                            .foregroundColor(viewModel.showMapLabels ? Color(hex: 0x0284C7) : .secondary)
+                        Text("Label Peta")
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(AMMTheme.onSurface(isDark: isDark))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.75))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+
                 Button {
                     viewModel.showDigitizedFeatures.toggle()
                 } label: {
-                    Image(systemName: viewModel.showDigitizedFeatures ? "eye.fill" : "eye.slash")
-                        .foregroundColor(viewModel.showDigitizedFeatures ? Color(hex: 0x10B981) : .secondary)
+                    HStack(spacing: 5) {
+                        Image(systemName: viewModel.showDigitizedFeatures ? "checkmark.square.fill" : "square")
+                            .foregroundColor(viewModel.showDigitizedFeatures ? Color(hex: 0x10B981) : .secondary)
+                        Text("Digitasi (\(viewModel.digitizedFeatures.count))")
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(AMMTheme.onSurface(isDark: isDark))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.75))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Layer Digitasi QGIS")
-                        .font(.caption.weight(.bold))
-                    Text("\(viewModel.digitizedFeatures.count) fitur vektor")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-                Button {
-                    onOpenAttributeTable()
-                } label: {
-                    Image(systemName: "tablecells")
-                        .font(.caption)
-                }
-                .buttonStyle(.bordered)
             }
-            .padding(10)
-            .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.6))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
 
-            // Imported Vector / Mining Layers
+            // Imported Vector, Contour, & 3D Mining Layers (Top of Z-Order!)
             HStack {
-                Text("LAYER VEKTOR & MINING")
+                Text("LAYER VEKTOR & 3D MINING")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(.secondary)
                 Spacer()
                 Button("+ Impor", action: onImportVector)
                     .font(.caption2.weight(.bold))
             }
-            .padding(.top, 4)
+            .padding(.top, 2)
 
-            if viewModel.kmlLayers.isEmpty {
+            if filteredLayers.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Belum ada layer GIS.")
+                    Text(viewModel.kmlLayers.isEmpty ? "Belum ada layer GIS / Mining." : "Tidak ada layer yang cocok.")
                         .font(.caption.weight(.semibold))
-                    Text("Mendukung GeoPackage (.gpkg), Shapefile (.shp/.zip), Points CSV, Vulcan Triangulation (.00t), ERDAS (.ecw), DXF, GeoJSON, & KMZ/KML.")
+                    Text("Mendukung Vulcan (.00t, .bmf), Surpac (.str, .dtm, .mdl), QGIS (.qgs/.qgz), GeoPackage, Shapefile, CSV, DXF, GeoJSON, & KMZ.")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -791,76 +835,290 @@ private struct IPadQgisLeftDrawer: View {
                 .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.4))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             } else {
-                ForEach(viewModel.kmlLayers) { layer in
-                    layerRow(layer)
+                ForEach(Array(filteredLayers.enumerated()), id: \.element.id) { idx, layer in
+                    qgisLayerCard(layer: layer, index: idx, totalCount: filteredLayers.count)
                 }
             }
 
-            Button(action: onImportVector) {
-                Label("Tambah Layer GIS / Mining", systemImage: "plus.square.on.square")
-                    .font(.caption.weight(.bold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
+            // Optional Active Hillshade Layer Card
+            if viewModel.activeHillshadeImage != nil {
+                hillshadeLayerCard
             }
-            .buttonStyle(.borderedProminent)
-            .tint(AMMTheme.fabPrimary(isDark: isDark))
+
+            // Base Raster / OSM Layer Card (Bottom of Z-Order just like QGIS!)
+            baseRasterLayerCard
+
+            // Bottom Quick Action Buttons
+            HStack(spacing: 8) {
+                Button(action: onImportVector) {
+                    Label("Tambah Layer", systemImage: "plus.square.on.square")
+                        .font(.caption2.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(AMMTheme.fabPrimary(isDark: isDark))
+
+                Button(action: onOpenQgisProject) {
+                    Label("Proyek .QGS", systemImage: "folder.badge.gearshape")
+                        .font(.caption2.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
+            }
         }
     }
 
-    private func layerRow(_ layer: KmlLayerRecord) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                viewModel.toggleLayerVisibility(layer)
-            } label: {
-                Image(systemName: layer.isVisible ? "eye.fill" : "eye.slash")
-                    .font(.caption)
-                    .foregroundColor(layer.isVisible ? AMMTheme.accent(isDark: isDark) : .secondary)
-                    .frame(width: 24, height: 24)
+    private var hillshadeLayerCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { viewModel.showHillshade.toggle() } label: {
+                    Image(systemName: viewModel.showHillshade ? "checkmark.square.fill" : "square")
+                        .foregroundColor(viewModel.showHillshade ? Color(hex: 0xB45309) : .secondary)
+                }
+                .buttonStyle(.plain)
+
+                Text("SHADE")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color(hex: 0xB45309))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                Text("Hillshade Relief")
+                    .font(.caption.weight(.bold))
+                Spacer()
+                Button(action: onOpenTerrainAnalysis) {
+                    Image(systemName: "slider.horizontal.3").font(.caption)
+                }
+                .buttonStyle(.plain)
+                Button(role: .destructive) { viewModel.clearHillshade() } label: {
+                    Image(systemName: "trash").font(.caption).foregroundColor(.red.opacity(0.8))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-
-            Text(layer.format.rawValue)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundColor(.white)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(Color(hex: layer.format.badgeColorHex))
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(layer.name)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                Text("\(layer.featureCount) fitur")
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
+            HStack(spacing: 6) {
+                Text("Opasitas").font(.caption2).foregroundColor(.secondary)
+                Slider(value: $viewModel.hillshadeOpacity, in: 0.15...0.95)
+                Text("\(Int(viewModel.hillshadeOpacity * 100))%").font(.caption2.monospacedDigit()).frame(width: 34)
             }
+        }
+        .padding(9)
+        .background(Color(hex: 0xB45309).opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
 
-            Spacer(minLength: 2)
-
-            if let firstPt = layer.document?.features.first?.primaryGeoPoint() {
-                Button {
-                    viewModel.focusOnGeoPoint(firstPt, zoom: map.isOsmMap ? 15.5 : 3.2)
-                } label: {
-                    Image(systemName: "scope")
-                        .font(.caption)
+    private var baseRasterLayerCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: map.isOsmMap ? "globe.asia.australia.fill" : (map.isRasterTiff ? "photo.fill" : "doc.richtext.fill"))
+                    .foregroundColor(AMMTheme.accent(isDark: isDark))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(map.isOsmMap ? "Basemap OpenStreetMap" : (map.isRasterTiff ? "Base Raster GeoTIFF" : "Base GeoPDF"))
+                        .font(.caption.weight(.bold))
+                    Text(map.name)
+                        .font(.caption2)
                         .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            if !map.isOsmMap {
+                HStack(spacing: 6) {
+                    Text("Opasitas")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Slider(value: $viewModel.rasterOpacity, in: 0.15...1.0)
+                    Text("\(Int(viewModel.rasterOpacity * 100))%")
+                        .font(.caption2.monospacedDigit())
+                        .frame(width: 34)
+                }
+                if map.isRasterTiff {
+                    Button(action: onOpenTerrainAnalysis) {
+                        Label("Analisis Hillshade & Kontur DEM", systemImage: "mountain.2.fill")
+                            .font(.caption2.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Color(hex: 0xB45309))
+                }
+            } else {
+                Picker("Basemap", selection: Binding(
+                    get: { viewModel.osmBasemapStyle },
+                    set: { viewModel.setOsmBasemapStyle($0) }
+                )) {
+                    ForEach(OsmBasemapStyle.allCases, id: \.self) { s in
+                        Text(s.label).tag(s)
+                    }
+                }
+                .pickerStyle(.menu)
+                .font(.caption)
+            }
+        }
+        .padding(10)
+        .background(AMMTheme.surfaceVariant(isDark: isDark))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func qgisLayerCard(layer: KmlLayerRecord, index: Int, totalCount: Int) -> some View {
+        let isExpanded = expandedLayerIds.contains(layer.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                // QGIS Checkbox
+                Button {
+                    viewModel.toggleLayerVisibility(layer)
+                } label: {
+                    Image(systemName: layer.isVisible ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 16))
+                        .foregroundColor(layer.isVisible ? AMMTheme.accent(isDark: isDark) : .secondary)
+                }
+                .buttonStyle(.plain)
+
+                // Format Badge
+                Text(layer.format.rawValue)
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color(hex: layer.format.badgeColorHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                // Name + Feature count
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(layer.name)
+                        .font(.caption.weight(.bold))
+                        .lineLimit(1)
+                    Text("\(layer.featureCount) fitur • \(Int(layer.opacity * 100))%")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(.secondary)
+                }
+
+                Spacer(minLength: 2)
+
+                // Instant 3D Viewer Button for Mining 3D formats (.00t, .bmf, .str, .dtm, .mdl)
+                if layer.supports3DViewer {
+                    Button {
+                        viewModel.open3DViewer(for: layer)
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "cube.fill")
+                                .font(.system(size: 9, weight: .bold))
+                            Text("3D")
+                                .font(.system(size: 9.5, weight: .black))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: 0xEA580C))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Expand / Collapse Layer Options
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        if isExpanded { expandedLayerIds.remove(layer.id) }
+                        else { expandedLayerIds.insert(layer.id) }
+                    }
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
             }
 
-            Button(role: .destructive) {
-                viewModel.deleteLayer(layer)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.caption)
-                    .foregroundColor(.red.opacity(0.8))
+            if isExpanded {
+                Divider()
+                // Opacity Slider
+                HStack(spacing: 6) {
+                    Text("Opasitas")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                    Slider(
+                        value: Binding(
+                            get: { layer.opacity },
+                            set: { viewModel.setLayerOpacity(layer, opacity: $0) }
+                        ),
+                        in: 0.1...1.0
+                    )
+                    Text("\(Int(layer.opacity * 100))%")
+                        .font(.system(size: 10, design: .monospaced))
+                        .frame(width: 32)
+                }
+
+                // QGIS Layer Quick Action Row (Up/Down Z-order, Labels, Zoom, Table, Delete)
+                HStack(spacing: 6) {
+                    Button {
+                        viewModel.moveLayerUp(layer)
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.caption2.weight(.bold))
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(index == 0)
+
+                    Button {
+                        viewModel.moveLayerDown(layer)
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.caption2.weight(.bold))
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(index >= totalCount - 1)
+
+                    Button {
+                        viewModel.toggleLayerLabels(layer)
+                    } label: {
+                        Image(systemName: layer.showLabels ? "tag.fill" : "tag.slash")
+                            .font(.caption2)
+                            .foregroundColor(layer.showLabels ? Color(hex: 0x0284C7) : .secondary)
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(.bordered)
+
+                    if let firstPt = layer.document?.features.first?.primaryGeoPoint() {
+                        Button {
+                            viewModel.focusOnGeoPoint(firstPt, zoom: map.isOsmMap ? 15.5 : 3.2)
+                        } label: {
+                            Image(systemName: "scope")
+                                .font(.caption2)
+                                .frame(width: 26, height: 24)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Button(action: onOpenAttributeTable) {
+                        Image(systemName: "tablecells")
+                            .font(.caption2)
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Spacer()
+
+                    Button(role: .destructive) {
+                        viewModel.deleteLayer(layer)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption2)
+                            .foregroundColor(.red)
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
-            .buttonStyle(.plain)
         }
         .padding(8)
-        .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(isExpanded ? 0.85 : 0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     private var placemarksListContent: some View {
@@ -1362,6 +1620,8 @@ private struct IPadQgisSheetsModifier: ViewModifier {
 
     @Binding var showVectorPicker: Bool
     @Binding var showRasterPicker: Bool
+    @Binding var showQgisProjectPicker: Bool
+    @Binding var showTerrainSheet: Bool
     @Binding var showHandoffImportPicker: Bool
     @Binding var showUtmZoneSheet: Bool
     @Binding var showElevationSheet: Bool
@@ -1376,6 +1636,12 @@ private struct IPadQgisSheetsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .modifier(IPadQgisProV41SheetsModifier(
+                viewModel: viewModel,
+                isDark: isDark,
+                showQgisProjectPicker: $showQgisProjectPicker,
+                showTerrainSheet: $showTerrainSheet
+            ))
             .sheet(isPresented: $showVectorPicker) {
                 DocumentFilePicker(mode: .vectorLayer) { url in
                     viewModel.importVectorFile(from: url)
@@ -1396,7 +1662,7 @@ private struct IPadQgisSheetsModifier: ViewModifier {
                     selectedZone: viewModel.selectedUtmZone,
                     isDark: isDark,
                     title: "Zona WGS 1984 UTM Indonesia",
-                    subtitle: "Pilih zona UTM (46N–54S) untuk koordinat, Stakeout, DXF, SHP, CSV, & Vulcan .00t.",
+                    subtitle: "Pilih zona UTM (46N–54S) untuk koordinat, Stakeout, DXF, SHP, CSV, Vulcan (.00t/.bmf), & Surpac (.str/.dtm/.mdl).",
                     allowAuto: true,
                     onSelect: { zone in
                         viewModel.setUtmZone(zone)
@@ -1563,6 +1829,41 @@ private struct IPadQgisSheetsModifier: ViewModifier {
                 case .whatsApp, .otherPlatforms:
                     ShareActivitySheet(items: [payload.url])
                 }
+            }
+    }
+}
+
+private struct IPadQgisProV41SheetsModifier: ViewModifier {
+    @ObservedObject var viewModel: MapViewModel
+    let isDark: Bool
+    @Binding var showQgisProjectPicker: Bool
+    @Binding var showTerrainSheet: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(item: $viewModel.active3DModel) { model in
+                Mining3DViewerSheet(model: model, isDark: isDark)
+            }
+            .sheet(isPresented: $showQgisProjectPicker) {
+                DocumentFilePicker(mode: .qgisProject) { url in
+                    viewModel.openQgisProject(from: url)
+                }
+            }
+            .sheet(item: $viewModel.activeQgisProjectSession) { session in
+                QgisProjectRelinkerSheet(viewModel: viewModel, session: session, isDark: isDark)
+            }
+            .sheet(isPresented: $showTerrainSheet) {
+                GeoTiffTerrainAnalysisSheet(viewModel: viewModel, isDark: isDark)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(item: $viewModel.pendingSurpacDtmCompanion) { pending in
+                SurpacCompanionStrSheet(
+                    pending: pending,
+                    isDark: isDark,
+                    onPickedStr: { url in viewModel.attachSurpacCompanionStr(from: url) },
+                    onCancel: { viewModel.cancelPendingSurpacDtmCompanion() }
+                )
+                .presentationDetents([.medium])
             }
     }
 }

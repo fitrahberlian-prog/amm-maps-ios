@@ -50,11 +50,27 @@ enum GeoJsonAndCsvIO {
             }
             if title.isEmpty { title = "\(fallbackName) #\(idx + 1)" }
 
+            let featureStyle: KmlStyle
+            if let isIndexStr = attrs["_isIndexContour"] {
+                let isIdx = isIndexStr == "true"
+                let col: UInt32 = isIdx ? 0xFFB45309 : 0xCC92400E
+                featureStyle = KmlStyle(
+                    lineColorArgb: col,
+                    lineWidth: isIdx ? 2.4 : 1.2,
+                    polyColorArgb: 0x00000000,
+                    polyFill: false,
+                    polyOutline: true,
+                    iconColorArgb: col
+                )
+            } else {
+                featureStyle = style
+            }
+
             out.append(KmlFeature(
                 name: title,
                 description: attrs["description"] ?? "GeoJSON Feature",
                 folderPath: fallbackName,
-                style: style,
+                style: featureStyle,
                 attributes: attrs,
                 geometries: geoms
             ))

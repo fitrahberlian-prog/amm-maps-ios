@@ -103,7 +103,7 @@ struct DigitizedFeatureDraft: Identifiable, Equatable {
     var createdAt: Double = Date().timeIntervalSince1970
 }
 
-/// Supported GIS file formats in AMM Maps Pro iPad & iPhone v4.0.
+/// Supported GIS & Mining file formats in AMM Maps Pro iPad & iPhone v4.1.
 enum GisLayerFormat: String, Codable, Equatable {
     case kml = "KML"
     case kmz = "KMZ"
@@ -112,19 +112,34 @@ enum GisLayerFormat: String, Codable, Equatable {
     case shp = "SHP"
     case csv = "CSV"
     case vulcan00t = "00T"
+    case vulcanBmf = "BMF"
+    case surpacStr = "STR"
+    case surpacDtm = "DTM"
+    case surpacMdl = "MDL"
     case ecw = "ECW"
     case geoJson = "GEOJSON"
     case geoTiff = "TIFF"
+    case contour = "KONTUR"
+    case qgisProject = "QGIS"
 
     static func detect(from url: URL) -> GisLayerFormat {
+        let lower = url.lastPathComponent.lowercased()
+        if lower.contains("_contour") && lower.hasSuffix(".geojson") {
+            return .contour
+        }
         switch url.pathExtension.lowercased() {
         case "gpkg": return .gpkg
         case "shp": return .shp
         case "csv", "tsv", "txt": return .csv
         case "00t": return .vulcan00t
+        case "bmf": return .vulcanBmf
+        case "str": return .surpacStr
+        case "dtm": return .surpacDtm
+        case "mdl": return .surpacMdl
         case "ecw": return .ecw
         case "geojson", "json": return .geoJson
         case "tif", "tiff": return .geoTiff
+        case "qgs", "qgz": return .qgisProject
         case "dxf": return .dxf
         case "kmz": return .kmz
         default: return .kml
@@ -137,11 +152,28 @@ enum GisLayerFormat: String, Codable, Equatable {
         case .shp: return 0x2563EB
         case .csv: return 0x0D9488
         case .vulcan00t: return 0xEA580C
+        case .vulcanBmf: return 0xC2410C
+        case .surpacStr: return 0x0891B2
+        case .surpacDtm: return 0x0E7490
+        case .surpacMdl: return 0x4F46E5
         case .ecw: return 0x7C3AED
         case .geoTiff: return 0x0284C7
         case .geoJson: return 0x16A34A
+        case .contour: return 0xB45309
+        case .qgisProject: return 0x15803D
         case .dxf: return 0xD97706
         case .kmz, .kml: return 0xDC2626
+        }
+    }
+
+    var layerGroupTitle: String {
+        switch self {
+        case .vulcan00t, .vulcanBmf, .surpacStr, .surpacDtm, .surpacMdl:
+            return "Model 3D & Tambang"
+        case .contour, .ecw, .geoTiff:
+            return "Terrain & Raster"
+        case .gpkg, .shp, .csv, .geoJson, .dxf, .kml, .kmz, .qgisProject:
+            return "Vektor & GIS"
         }
     }
 }
