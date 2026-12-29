@@ -63,16 +63,25 @@ struct DocumentFilePicker: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let isIPad = UIDevice.current.userInterfaceIdiom == .pad
         let types: [UTType]
         switch mode {
         case .geoPdf:
-            types = [.pdf, .tiff, .data, .item]
+            types = isIPad ? [.pdf, .tiff, .data, .item] : [.pdf]
         case .vectorLayer:
-            var list: [UTType] = [.xml, .zip, .commaSeparatedText, .plainText, .json, .data, .item]
-            for ext in ["gpkg", "shp", "00t", "ecw", "kmz", "kml", "dxf", "geojson", "csv", "tif", "tiff"] {
-                if let ut = UTType(filenameExtension: ext) { list.insert(ut, at: 0) }
+            if isIPad {
+                var list: [UTType] = [.xml, .zip, .commaSeparatedText, .plainText, .json, .data, .item]
+                for ext in ["gpkg", "shp", "00t", "ecw", "kmz", "kml", "dxf", "geojson", "csv", "tif", "tiff"] {
+                    if let ut = UTType(filenameExtension: ext) { list.insert(ut, at: 0) }
+                }
+                types = list
+            } else {
+                var list: [UTType] = [.xml, .zip, .data, .item]
+                for ext in ["kmz", "kml", "dxf"] {
+                    if let ut = UTType(filenameExtension: ext) { list.insert(ut, at: 0) }
+                }
+                types = list
             }
-            types = list
         case .handoffSession:
             var list: [UTType] = [.json, .data, .item]
             if let ut = UTType(filenameExtension: "ammproj") { list.insert(ut, at: 0) }

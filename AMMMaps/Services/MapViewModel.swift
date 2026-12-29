@@ -184,6 +184,10 @@ final class MapViewModel: ObservableObject {
         }
     }
 
+    var isIPadDevice: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
     func importGeoPdf(from url: URL) {
         let ext = url.pathExtension.lowercased()
         if ext == "tif" || ext == "tiff" {
@@ -214,6 +218,10 @@ final class MapViewModel: ObservableObject {
     }
 
     func importGeoTiff(from url: URL) {
+        guard isIPadDevice else {
+            showToast("Format GeoTIFF (.tif/.tiff) hanya didukung pada AMM Maps versi iPad Pro GIS.")
+            return
+        }
         busyMessage = "Mengimpor Raster GeoTIFF..."
         let zone = effectiveUtmZone(for: nil)
         Task.detached(priority: .userInitiated) { [repo] in
@@ -255,10 +263,18 @@ final class MapViewModel: ObservableObject {
         showToast("Peta '\(map.name)' dihapus")
     }
 
-    // MARK: - Pro GIS & Vector Import (GPKG / SHP / CSV / 00T / ECW / GeoJSON / DXF / KMZ / KML)
+    // MARK: - Pro GIS & Vector Import (iPhone: KMZ/KML/DXF | iPad Pro: + GPKG/SHP/CSV/00T/ECW/GeoJSON/TIFF)
+
+    private static let iPadOnlyProExtensions: Set<String> = [
+        "tif", "tiff", "gpkg", "shp", "zip", "csv", "tsv", "txt", "00t", "ecw", "geojson", "json"
+    ]
 
     func importVectorFile(from url: URL) {
         let ext = url.pathExtension.lowercased()
+        if !isIPadDevice && Self.iPadOnlyProExtensions.contains(ext) {
+            showToast("Format .\(ext.uppercased()) khusus AMM Maps versi iPad Pro GIS. Di iPhone mendukung GeoPDF, OSM, KMZ/KML, & DXF.")
+            return
+        }
         if ext == "tif" || ext == "tiff" {
             importGeoTiff(from: url)
             return
@@ -273,11 +289,15 @@ final class MapViewModel: ObservableObject {
         }
 
         guard let map = activeMap else {
-            // Auto-create an OSM workspace if user imports GIS files from library directly
-            let osm = repo.createOsmMap(name: "Proyek GIS (\(url.deletingPathExtension().lastPathComponent))", centerLat: gpsState.geoPoint?.latitude, centerLon: gpsState.geoPoint?.longitude)
-            refreshMaps()
-            openMap(osm)
-            importVectorFile(from: url)
+            if isIPadDevice {
+                // Auto-create an OSM workspace on iPad if user imports GIS files from library directly
+                let osm = repo.createOsmMap(name: "Proyek GIS (\(url.deletingPathExtension().lastPathComponent))", centerLat: gpsState.geoPoint?.latitude, centerLon: gpsState.geoPoint?.longitude)
+                refreshMaps()
+                openMap(osm)
+                importVectorFile(from: url)
+            } else {
+                showToast("Buka peta GeoPDF atau OSM terlebih dahulu untuk mengimpor KMZ/KML/DXF.")
+            }
             return
         }
 
@@ -1167,15 +1187,17 @@ final class MapViewModel: ObservableObject {
             repo.upsertDigitizedFeature(df)
         }
 
-        // 4. Open map and restore exact viewport, stakeout, and in-progress digitizing vertices
+        // 4. Open map and restore exact viewport, stakeout, and (on iPad) in-progress digitizing vertices
         openMap(targetMap)
         stakeoutTarget = payload.stakeoutTarget
-        digitizeDraftVertices = payload.draftVertices
-        if let rawDig = payload.activeDigitizeTypeRaw, let digType = DigitizeGeometryType(rawValue: rawDig) {
-            switch digType {
-            case .point: toolMode = .digitizePoint
-            case .polyline: toolMode = .digitizeLine
-            case .polygon: toolMode = .digitizePolygon
+        if isIPadDevice {
+            digitizeDraftVertices = payload.draftVertices
+            if let rawDig = payload.activeDigitizeTypeRaw, let digType = DigitizeGeometryType(rawValue: rawDig) {
+                switch digType {
+                case .point: toolMode = .digitizePoint
+                case .polyline: toolMode = .digitizeLine
+                case .polygon: toolMode = .digitizePolygon
+                }
             }
         }
 
@@ -1186,7 +1208,7 @@ final class MapViewModel: ObservableObject {
             self?.focusOnGeoPoint(targetGeo, zoom: restoredZoom)
         }
 
-        let msg = "Melanjutkan sesi dari \(payload.sourceDeviceName): '\(payload.mapName)' (\(payload.placemarks.count) titik, \(payload.digitizedFeatures.count) digitasi)"
+        let msg = "Melanjutkan sesi dari \(payload.sourceDeviceName): '\(payload.mapName)' (\(payload.placemarks.count) titik)"
         handoffBannerMessage = msg
         showToast(msg)
     }
@@ -1217,6 +1239,10 @@ final class MapViewModel: ObservableObject {
 
     func handleIncomingFileURL(_ url: URL) {
         let ext = url.pathExtension.lowercased()
+        if !isIPadDevice && Self.iPadOnlyProExtensions.contains(ext) {
+            showToast("Format .\(ext.uppercased()) khusus AMM Maps versi iPad Pro GIS. Di iPhone mendukung GeoPDF, OSM, KMZ/KML, & DXF.")
+            return
+        }
         switch ext {
         case "pdf":
             importGeoPdf(from: url)
@@ -1237,7 +1263,9 @@ final class MapViewModel: ObservableObject {
                 importVectorFile(from: url)
             }
         default:
-            showToast("Format .\(ext) tidak didukung. Gunakan GeoPDF, TIFF, GPKG, SHP, CSV, 00T, ECW, DXF, KMZ, KML, atau GeoJSON.")
+            showToast(isIPadDevice
+                      ? "Format .\(ext) tidak didukung. Gunakan GeoPDF, TIFF, GPKG, SHP, CSV, 00T, ECW, DXF, KMZ, KML, atau GeoJSON."
+                      : "Format .\(ext) tidak didukung di iPhone. Gunakan GeoPDF (.pdf), KMZ, KML, DXF, atau sesi .ammproj.")
         }
     }
 

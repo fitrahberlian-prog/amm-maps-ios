@@ -293,7 +293,7 @@ struct MapLibraryView: View {
 
             Text(isIPad
                  ? "Buka GeoPDF, GeoTIFF, GeoPackage, Shapefile, CSV, Vulcan .00t, ECW, atau lanjutkan sesi Handoff dari iPhone Anda."
-                 : "Impor GeoPDF / GeoTIFF atau buat peta OSM untuk memulai.")
+                 : "Impor GeoPDF atau buat peta OSM untuk memulai.")
                 .font(.subheadline)
                 .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
                 .multilineTextAlignment(.center)
@@ -305,7 +305,7 @@ struct MapLibraryView: View {
                 } label: {
                     HStack {
                         Image(systemName: "doc.badge.plus")
-                        Text("Impor GeoPDF / GeoTIFF (.pdf, .tif)")
+                        Text(isIPad ? "Impor GeoPDF / GeoTIFF (.pdf, .tif)" : "Impor File GeoPDF")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -315,19 +315,21 @@ struct MapLibraryView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
-                Button {
-                    showGisVectorPicker = true
-                } label: {
-                    HStack {
-                        Image(systemName: "square.3.layers.3d.down.right")
-                        Text("Buka File GIS (GPKG, SHP, CSV, 00T, ECW, DXF)")
-                            .fontWeight(.semibold)
+                if isIPad {
+                    Button {
+                        showGisVectorPicker = true
+                    } label: {
+                        HStack {
+                            Image(systemName: "square.3.layers.3d.down.right")
+                            Text("Buka File GIS (GPKG, SHP, CSV, 00T, ECW, DXF)")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Color(hex: 0x0284C7))
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
-                    .background(Color(hex: 0x0284C7))
-                    .foregroundColor(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 Button {
@@ -547,6 +549,7 @@ struct AboutAppSheet: View {
     @State private var showMailFallbackAlert = false
 
     private let appVersion = "4.0.0"
+    private var isIPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
         NavigationStack {
@@ -558,9 +561,11 @@ struct AboutAppSheet: View {
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                 VStack(spacing: 4) {
-                    Text("AMM Maps")
+                    Text(isIPad ? "AMM Maps Pro GIS" : "AMM Maps")
                         .font(.title2.weight(.bold))
-                    Text("Versi \(appVersion) (iPhone & iPad Pro GIS • Handoff)")
+                    Text(isIPad
+                         ? "Versi \(appVersion) (iPad Pro GIS • Continuity Handoff)"
+                         : "Versi \(appVersion) (iOS iPhone • Continuity Handoff)")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(AMMTheme.accent(isDark: isDark))
                 }
@@ -587,7 +592,9 @@ struct AboutAppSheet: View {
                 .background(AMMTheme.surfaceVariant(isDark: isDark))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                Text("Aplikasi GIS lapangan & tambang untuk GeoPDF, GeoTIFF, GPKG, SHP, CSV, Vulcan .00t, ECW, DXF, KMZ, digitasi vektor, dan Continuity Handoff iPhone ↔ iPad.")
+                Text(isIPad
+                     ? "Super App GIS lapangan & tambang khusus iPad: GeoPDF, GeoTIFF, GPKG, SHP, CSV, Vulcan .00t, ECW, DXF, KMZ, digitasi vektor QGIS, dan Continuity Handoff."
+                     : "Aplikasi peta lapangan untuk GeoPDF, OSM, KMZ/KML, DXF, dan Continuity Handoff ke iPad.")
                     .font(.footnote)
                     .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
                     .multilineTextAlignment(.center)
