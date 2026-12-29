@@ -7,7 +7,11 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -40,5 +44,5 @@ jobs:
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AMM-Maps-iOS-iPad-v4.0.0-ipa
+          name: AMM-Maps-iOS-iPad-v4.0.0-ipa-${{ matrix.os }}
           path: build/AMM-Maps-iOS-iPad-v4.0.0-unsigned.ipa

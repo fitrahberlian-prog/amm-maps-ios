@@ -153,17 +153,23 @@ enum ShapefileParser {
         if url.pathExtension.lowercased() == "zip" {
             let tmp = fm.temporaryDirectory.appendingPathComponent("shp_\(UUID().uuidString)", isDirectory: true)
             try? fm.createDirectory(at: tmp, withIntermediateDirectories: true)
-            _ = try? ZipArchiveHelper.unzip(zipURL: url, to: tmp)
 
             var shp: URL?
             var dbf: URL?
             var prj: URL?
-            if let enumerator = fm.enumerator(at: tmp, includingPropertiesForKeys: nil) {
-                for case let f as URL in enumerator {
-                    let ext = f.pathExtension.lowercased()
-                    if ext == "shp" && shp == nil { shp = f }
-                    if ext == "dbf" && dbf == nil { dbf = f }
-                    if ext == "prj" && prj == nil { prj = f }
+            if let entries = try? ZipArchiveHelper.readEntries(from: url) {
+                for entry in entries {
+                    let baseName = (entry.name as NSString).lastPathComponent
+                    if baseName.isEmpty || baseName.hasPrefix(".") { continue }
+                    let ext = (baseName as NSString).pathExtension.lowercased()
+                    if ext == "shp" || ext == "dbf" || ext == "prj" || ext == "shx" {
+                        let outURL = tmp.appendingPathComponent(baseName)
+                        if (try? entry.data.write(to: outURL, options: .atomic)) != nil {
+                            if ext == "shp" && shp == nil { shp = outURL }
+                            if ext == "dbf" && dbf == nil { dbf = outURL }
+                            if ext == "prj" && prj == nil { prj = outURL }
+                        }
+                    }
                 }
             }
             return ResolvedShp(shpURL: shp, dbfURL: dbf, prjURL: prj, tempDir: tmp)
