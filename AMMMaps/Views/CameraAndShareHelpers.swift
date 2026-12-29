@@ -46,11 +46,12 @@ struct ImagePickerSheet: UIViewControllerRepresentable {
     }
 }
 
-/// Document picker supporting GeoPDF (.pdf) or Vector files (.kmz, .kml, .dxf).
+/// Document picker supporting GeoPDF/GeoTIFF maps, Pro GIS layers (GPKG, SHP, CSV, 00T, ECW, KMZ, KML, DXF, GeoJSON), and Continuity session files.
 struct DocumentFilePicker: UIViewControllerRepresentable {
     enum Mode {
-        case geoPdf
-        case vectorLayer // KMZ, KML, DXF
+        case geoPdf         // PDF + GeoTIFF/TIFF raster maps
+        case vectorLayer    // KMZ, KML, DXF, GPKG, SHP, ZIP, CSV, 00T, ECW, GeoJSON
+        case handoffSession // .ammproj Continuity snapshot
     }
 
     let mode: Mode
@@ -65,12 +66,16 @@ struct DocumentFilePicker: UIViewControllerRepresentable {
         let types: [UTType]
         switch mode {
         case .geoPdf:
-            types = [.pdf]
+            types = [.pdf, .tiff, .data, .item]
         case .vectorLayer:
-            var list: [UTType] = [.xml, .zip, .data, .item]
-            if let kmz = UTType(filenameExtension: "kmz") { list.insert(kmz, at: 0) }
-            if let kml = UTType(filenameExtension: "kml") { list.insert(kml, at: 0) }
-            if let dxf = UTType(filenameExtension: "dxf") { list.insert(dxf, at: 0) }
+            var list: [UTType] = [.xml, .zip, .commaSeparatedText, .plainText, .json, .data, .item]
+            for ext in ["gpkg", "shp", "00t", "ecw", "kmz", "kml", "dxf", "geojson", "csv", "tif", "tiff"] {
+                if let ut = UTType(filenameExtension: ext) { list.insert(ut, at: 0) }
+            }
+            types = list
+        case .handoffSession:
+            var list: [UTType] = [.json, .data, .item]
+            if let ut = UTType(filenameExtension: "ammproj") { list.insert(ut, at: 0) }
             types = list
         }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)

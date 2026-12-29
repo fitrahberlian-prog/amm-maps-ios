@@ -24,6 +24,10 @@ final class MapViewModel: ObservableObject {
     @Published var activeMap: PdfMapRecord? = nil
     @Published var placemarks: [UserPlacemark] = []
     @Published var kmlLayers: [KmlLayerRecord] = []
+    @Published var digitizedFeatures: [DigitizedFeature] = []
+    @Published var showDigitizedFeatures: Bool = true
+    @Published var rasterOpacity: Double = 1.0
+    @Published var currentZoomLevel: Double = 1.0
 
     // MARK: - Tool, Format, Theme & Basemap Preferences
     @Published var toolMode: MapToolMode = .normal
@@ -32,10 +36,13 @@ final class MapViewModel: ObservableObject {
     @Published var themeMode: AppThemeMode = .system
     @Published var osmBasemapStyle: OsmBasemapStyle = .osmStandard
 
-    // MARK: - Live Location, Crosshair, Measurement, Calibration
+    // MARK: - Live Location, Crosshair, Measurement, Calibration & QGIS Digitizing
     @Published var gpsState = GpsLocationState()
     @Published var crosshairGeo: GeoPoint? = nil
     @Published var measurePoints: [GeoPoint] = []
+    @Published var digitizeDraftVertices: [GeoPoint] = []
+    @Published var editingDigitizedDraft: DigitizedFeatureDraft? = nil
+    @Published var selectedDigitizedFeature: DigitizedFeature? = nil
     @Published var calibrationDraft = CalibrationDraft()
     @Published var pendingCalibrationGeoPrompt: Bool = false
 
@@ -44,21 +51,25 @@ final class MapViewModel: ObservableObject {
     @Published var selectedKmlFeature: KmlFeature? = nil
     @Published var editingDraft: PlacemarkDraft? = nil
     @Published var pendingDxfImport: PendingDxfImport? = nil
+    @Published var pendingProGisUtmImport: PendingUtmGisImport? = nil
     @Published var stakeoutTarget: StakeoutTarget? = nil
 
     // MARK: - Camera Jump Triggers
     @Published var cameraJump: CameraJumpRequest? = nil
     @Published var osmJump: OsmJumpRequest? = nil
 
-    // MARK: - UI Feedback
+    // MARK: - UI Feedback & Continuity Handoff
     @Published var busyMessage: String? = nil
     @Published var toastMessage: String? = nil
     @Published var pendingExport: PendingExportPayload? = nil
+    @Published var handoffBannerMessage: String? = nil
 
     let locationManager = LocationElevationManager()
+    let handoffManager = HandoffManager.shared
     private let repo = MapRepository.shared
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
+    private var handoffThrottleTask: Task<Void, Never>?
 
     private enum PrefKeys {
         static let utmZoneId = "amm_maps_utm_zone_id"
@@ -127,24 +138,32 @@ final class MapViewModel: ObservableObject {
         activeMap = map
         toolMode = .normal
         measurePoints = []
+        digitizeDraftVertices = []
         selectedPlacemark = nil
         selectedKmlFeature = nil
+        selectedDigitizedFeature = nil
         stakeoutTarget = nil
+        rasterOpacity = 1.0
         crosshairGeo = map.transform.centerGeo() ?? gpsState.geoPoint
         locationManager.requestPermissionAndStart()
         loadActiveMapData(mapId: map.id)
         refreshMaps()
+        scheduleHandoffBroadcast()
     }
 
     func closeActiveMap() {
         activeMap = nil
         placemarks = []
         kmlLayers = []
+        digitizedFeatures = []
         toolMode = .normal
         measurePoints = []
+        digitizeDraftVertices = []
         selectedPlacemark = nil
         selectedKmlFeature = nil
+        selectedDigitizedFeature = nil
         stakeoutTarget = nil
+        handoffManager.stopHandoff()
         refreshMaps()
     }
 
@@ -153,16 +172,24 @@ final class MapViewModel: ObservableObject {
         Task.detached(priority: .userInitiated) { [repo] in
             let pms = repo.listPlacemarks(for: mapId)
             let layers = repo.loadLayers(for: mapId)
+            let digitized = repo.listDigitizedFeatures(for: mapId)
             await MainActor.run { [weak self] in
                 guard let self, self.activeMap?.id == mapId else { return }
                 self.placemarks = pms
                 self.kmlLayers = layers
+                self.digitizedFeatures = digitized
                 self.busyMessage = nil
+                self.scheduleHandoffBroadcast()
             }
         }
     }
 
     func importGeoPdf(from url: URL) {
+        let ext = url.pathExtension.lowercased()
+        if ext == "tif" || ext == "tiff" {
+            importGeoTiff(from: url)
+            return
+        }
         busyMessage = "Mengimpor GeoPDF..."
         Task.detached(priority: .userInitiated) { [repo] in
             do {
@@ -186,6 +213,31 @@ final class MapViewModel: ObservableObject {
         }
     }
 
+    func importGeoTiff(from url: URL) {
+        busyMessage = "Mengimpor Raster GeoTIFF..."
+        let zone = effectiveUtmZone(for: nil)
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let record = try repo.importGeoTiff(from: url, utmZone: zone)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    self.refreshMaps()
+                    let status = record.transform.isGeoreferenced
+                        ? "Tergeoreferensi (\(record.transform.crsName))"
+                        : "Non-Georef — gunakan Kalibrasi 2-Titik"
+                    self.showToast("GeoTIFF '\(record.name)' dimuat • \(status)")
+                    self.openMap(record)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal impor TIFF: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
     func createOsmMap(name: String) {
         let gps = gpsState.geoPoint
         let record = repo.createOsmMap(name: name, centerLat: gps?.latitude, centerLon: gps?.longitude)
@@ -203,28 +255,48 @@ final class MapViewModel: ObservableObject {
         showToast("Peta '\(map.name)' dihapus")
     }
 
-    // MARK: - KML / KMZ / DXF Import
+    // MARK: - Pro GIS & Vector Import (GPKG / SHP / CSV / 00T / ECW / GeoJSON / DXF / KMZ / KML)
 
     func importVectorFile(from url: URL) {
-        guard let map = activeMap else {
-            showToast("Buka peta terlebih dahulu sebelum impor KMZ/KML/DXF")
+        let ext = url.pathExtension.lowercased()
+        if ext == "tif" || ext == "tiff" {
+            importGeoTiff(from: url)
             return
         }
-        let ext = url.pathExtension.lowercased()
-        busyMessage = "Mengimpor \(ext.uppercased())..."
+        if ext == "pdf" {
+            importGeoPdf(from: url)
+            return
+        }
+        if ext == "ammproj" {
+            importHandoffSessionPackage(from: url)
+            return
+        }
 
-        Task.detached(priority: .userInitiated) { [repo, selectedUtmZone] in
+        guard let map = activeMap else {
+            // Auto-create an OSM workspace if user imports GIS files from library directly
+            let osm = repo.createOsmMap(name: "Proyek GIS (\(url.deletingPathExtension().lastPathComponent))", centerLat: gpsState.geoPoint?.latitude, centerLon: gpsState.geoPoint?.longitude)
+            refreshMaps()
+            openMap(osm)
+            importVectorFile(from: url)
+            return
+        }
+
+        busyMessage = "Mengimpor \(ext.uppercased())..."
+        let currentZone = selectedUtmZone
+
+        Task.detached(priority: .userInitiated) { [repo] in
             do {
                 let staged = try repo.stageFileForLayerImport(from: url)
-                if ext == "dxf" {
-                    let zoneToTry = selectedUtmZone
+                let stagedExt = staged.stagedURL.pathExtension.lowercased()
+
+                if stagedExt == "dxf" {
                     do {
                         let result = try repo.finalizeDxfImport(
                             map: map,
                             layerId: staged.layerId,
                             displayName: staged.displayName,
                             stagedURL: staged.stagedURL,
-                            utmZone: zoneToTry
+                            utmZone: currentZone
                         )
                         await MainActor.run { [weak self] in
                             guard let self else { return }
@@ -236,14 +308,130 @@ final class MapViewModel: ObservableObject {
                         }
                     } catch DxfParseError.needsUtmZone {
                         await MainActor.run { [weak self] in
-                            guard let self else { return }
-                            self.busyMessage = nil
-                            self.pendingDxfImport = PendingDxfImport(
+                            self?.busyMessage = nil
+                            self?.pendingDxfImport = PendingDxfImport(
                                 layerId: staged.layerId,
                                 displayName: staged.displayName,
                                 stagedURL: staged.stagedURL
                             )
                         }
+                    }
+                } else if stagedExt == "gpkg" {
+                    let result = try repo.finalizeProGisLayerImport(
+                        map: map, layerId: staged.layerId, displayName: staged.displayName,
+                        stagedURL: staged.stagedURL, format: .gpkg, utmZone: currentZone
+                    )
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.busyMessage = nil
+                        self.loadActiveMapData(mapId: map.id)
+                        self.refreshMaps()
+                        self.showToast("GeoPackage '\(staged.displayName)' dimuat (\(result.vectorFeatureCount) fitur)")
+                        self.focusOnFirstFeature(of: result.layer)
+                    }
+                } else if stagedExt == "shp" || stagedExt == "zip" {
+                    if currentZone.zone == nil && ShapefileParser.needsUtmZoneSelection(at: staged.stagedURL) {
+                        await MainActor.run { [weak self] in
+                            self?.busyMessage = nil
+                            self?.pendingProGisUtmImport = PendingUtmGisImport(
+                                layerId: staged.layerId,
+                                displayName: staged.displayName,
+                                stagedURL: staged.stagedURL,
+                                format: .shp,
+                                reasonHint: "Shapefile menggunakan koordinat meter UTM tanpa file .prj. Pilih Zona UTM Indonesia:"
+                            )
+                        }
+                    } else {
+                        let result = try repo.finalizeProGisLayerImport(
+                            map: map, layerId: staged.layerId, displayName: staged.displayName,
+                            stagedURL: staged.stagedURL, format: .shp, utmZone: currentZone
+                        )
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            self.busyMessage = nil
+                            self.loadActiveMapData(mapId: map.id)
+                            self.refreshMaps()
+                            self.showToast("Shapefile '\(staged.displayName)' dimuat (\(result.vectorFeatureCount) fitur)")
+                            self.focusOnFirstFeature(of: result.layer)
+                        }
+                    }
+                } else if stagedExt == "csv" || stagedExt == "tsv" || stagedExt == "txt" {
+                    if currentZone.zone == nil && CsvPointsParser.needsUtmZoneSelection(at: staged.stagedURL) {
+                        await MainActor.run { [weak self] in
+                            self?.busyMessage = nil
+                            self?.pendingProGisUtmImport = PendingUtmGisImport(
+                                layerId: staged.layerId,
+                                displayName: staged.displayName,
+                                stagedURL: staged.stagedURL,
+                                format: .csv,
+                                reasonHint: "CSV menggunakan koordinat Easting/Northing (UTM). Pilih Zona UTM Indonesia:"
+                            )
+                        }
+                    } else {
+                        let result = try repo.finalizeProGisLayerImport(
+                            map: map, layerId: staged.layerId, displayName: staged.displayName,
+                            stagedURL: staged.stagedURL, format: .csv, utmZone: currentZone
+                        )
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            self.busyMessage = nil
+                            self.loadActiveMapData(mapId: map.id)
+                            self.refreshMaps()
+                            self.showToast("CSV Points '\(staged.displayName)' dimuat (\(result.vectorFeatureCount) titik)")
+                            self.focusOnFirstFeature(of: result.layer)
+                        }
+                    }
+                } else if stagedExt == "00t" {
+                    if currentZone.zone == nil {
+                        await MainActor.run { [weak self] in
+                            self?.busyMessage = nil
+                            self?.pendingProGisUtmImport = PendingUtmGisImport(
+                                layerId: staged.layerId,
+                                displayName: staged.displayName,
+                                stagedURL: staged.stagedURL,
+                                format: .vulcan00t,
+                                reasonHint: "Triangulasi Maptek Vulcan (.00t) menggunakan koordinat tambang UTM. Pilih Zona UTM Indonesia:"
+                            )
+                        }
+                    } else {
+                        let result = try repo.finalizeProGisLayerImport(
+                            map: map, layerId: staged.layerId, displayName: staged.displayName,
+                            stagedURL: staged.stagedURL, format: .vulcan00t, utmZone: currentZone
+                        )
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            self.busyMessage = nil
+                            self.loadActiveMapData(mapId: map.id)
+                            self.refreshMaps()
+                            self.showToast("Vulcan .00t '\(staged.displayName)' dimuat (\(result.vectorFeatureCount) elemen mesh)")
+                            self.focusOnFirstFeature(of: result.layer)
+                        }
+                    }
+                } else if stagedExt == "ecw" {
+                    let result = try repo.finalizeProGisLayerImport(
+                        map: map, layerId: staged.layerId, displayName: staged.displayName,
+                        stagedURL: staged.stagedURL, format: .ecw, utmZone: currentZone
+                    )
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.busyMessage = nil
+                        self.loadActiveMapData(mapId: map.id)
+                        self.refreshMaps()
+                        self.showToast("ECW '\(staged.displayName)' dimuat (footprint & metadata georeferensi)")
+                        self.focusOnFirstFeature(of: result.layer)
+                    }
+                } else if stagedExt == "geojson" || stagedExt == "json" {
+                    let result = try repo.finalizeProGisLayerImport(
+                        map: map, layerId: staged.layerId, displayName: staged.displayName,
+                        stagedURL: staged.stagedURL, format: .geoJson, utmZone: currentZone
+                    )
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.busyMessage = nil
+                        self.loadActiveMapData(mapId: map.id)
+                        self.refreshMaps()
+                        self.showToast("GeoJSON '\(staged.displayName)' dimuat (\(result.vectorFeatureCount) fitur)")
+                        self.focusOnFirstFeature(of: result.layer)
                     }
                 } else {
                     let result = repo.finalizeKmlOrKmzImport(
@@ -654,15 +842,375 @@ final class MapViewModel: ObservableObject {
     func shareActivePdfMap() {
         guard let map = activeMap else { return }
         guard !map.isOsmMap else {
-            showToast("Peta OSM tidak memiliki file PDF")
+            showToast("Peta OSM tidak memiliki file PDF/TIFF")
             return
         }
         let url = URL(fileURLWithPath: map.filePath)
         guard FileManager.default.fileExists(atPath: url.path) else {
-            showToast("File PDF tidak ditemukan di perangkat")
+            showToast("File peta tidak ditemukan di perangkat")
             return
         }
         pendingExport = PendingExportPayload(url: url, destination: .otherPlatforms)
+    }
+
+    // MARK: - Pro GIS UTM Confirmation & Exports (GeoJSON / CSV)
+
+    func confirmPendingProGisUtmZone(_ zone: IndonesiaUtmZone) {
+        guard let pending = pendingProGisUtmImport, let map = activeMap else { return }
+        pendingProGisUtmImport = nil
+        setUtmZone(zone)
+        busyMessage = "Memuat \(pending.format.rawValue) (UTM \(zone.shortCode))..."
+
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let result = try repo.finalizeProGisLayerImport(
+                    map: map,
+                    layerId: pending.layerId,
+                    displayName: pending.displayName,
+                    stagedURL: pending.stagedURL,
+                    format: pending.format,
+                    utmZone: zone
+                )
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.busyMessage = nil
+                    self.loadActiveMapData(mapId: map.id)
+                    self.refreshMaps()
+                    self.showToast("\(pending.format.rawValue) '\(pending.displayName)' dimuat (\(result.vectorFeatureCount) fitur, UTM \(zone.shortCode))")
+                    self.focusOnFirstFeature(of: result.layer)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal muat \(pending.format.rawValue): \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func cancelPendingProGisUtmImport() {
+        if let pending = pendingProGisUtmImport {
+            try? FileManager.default.removeItem(at: pending.stagedURL)
+        }
+        pendingProGisUtmImport = nil
+    }
+
+    func exportGeoJson(destination: ExportDestination = .otherPlatforms) {
+        guard let map = activeMap else { return }
+        busyMessage = "Menyiapkan ekspor GeoJSON (QGIS)..."
+        let pms = placemarks
+        let digs = digitizedFeatures
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let url = try repo.exportGeoJson(map: map, placemarks: pms, digitizedFeatures: digs)
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.pendingExport = PendingExportPayload(url: url, destination: destination)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal ekspor GeoJSON: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func exportCsvPoints(destination: ExportDestination = .otherPlatforms) {
+        guard let map = activeMap else { return }
+        busyMessage = "Menyiapkan ekspor CSV (UTM + WGS84)..."
+        let pms = placemarks
+        let digs = digitizedFeatures
+        let zone = selectedUtmZone
+        Task.detached(priority: .userInitiated) { [repo] in
+            do {
+                let url = try repo.exportCsvPoints(map: map, placemarks: pms, digitizedFeatures: digs, utmZonePref: zone)
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.pendingExport = PendingExportPayload(url: url, destination: destination)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal ekspor CSV: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    // MARK: - QGIS Digitizing Engine (Point / Polyline / Polygon)
+
+    func startDigitize(_ type: DigitizeGeometryType) {
+        digitizeDraftVertices = []
+        selectedPlacemark = nil
+        selectedKmlFeature = nil
+        selectedDigitizedFeature = nil
+        switch type {
+        case .point:
+            toolMode = .digitizePoint
+            showToast("Mode Digitasi Titik aktif — ketuk peta untuk menaruh titik")
+        case .polyline:
+            toolMode = .digitizeLine
+            showToast("Mode Digitasi Garis aktif — ketuk peta untuk menambah vertex, lalu Simpan")
+        case .polygon:
+            toolMode = .digitizePolygon
+            showToast("Mode Digitasi Poligon aktif — ketuk minimal 3 titik area, lalu Simpan")
+        }
+        scheduleHandoffBroadcast()
+    }
+
+    func appendDigitizeVertex(_ geo: GeoPoint) {
+        if toolMode == .digitizePoint {
+            digitizeDraftVertices = [geo]
+            finishDigitizingToEditor()
+            return
+        }
+        digitizeDraftVertices.append(geo)
+        scheduleHandoffBroadcast()
+    }
+
+    func undoDigitizeVertex() {
+        guard !digitizeDraftVertices.isEmpty else { return }
+        digitizeDraftVertices.removeLast()
+        scheduleHandoffBroadcast()
+    }
+
+    func cancelDigitizing() {
+        digitizeDraftVertices = []
+        toolMode = .normal
+        scheduleHandoffBroadcast()
+    }
+
+    func finishDigitizingToEditor() {
+        let gType: DigitizeGeometryType
+        switch toolMode {
+        case .digitizePoint: gType = .point
+        case .digitizeLine: gType = .polyline
+        case .digitizePolygon: gType = .polygon
+        default: return
+        }
+
+        let minNeeded = gType == .point ? 1 : (gType == .polyline ? 2 : 3)
+        guard digitizeDraftVertices.count >= minNeeded else {
+            showToast("Minimal \(minNeeded) vertex diperlukan untuk \(gType.label)")
+            return
+        }
+
+        let num = digitizedFeatures.count + 1
+        let defaultColor = gType == .polygon ? "#F59E0B" : (gType == .polyline ? "#38BDF8" : "#10B981")
+        editingDigitizedDraft = DigitizedFeatureDraft(
+            existingId: nil,
+            layerName: gType == .polygon ? "Poligon Pit / Blok" : (gType == .polyline ? "Garis / Haul Road" : "Titik Digitasi"),
+            title: "\(gType == .polygon ? "Area" : (gType == .polyline ? "Garis" : "Titik")) \(num)",
+            description: "",
+            geometryType: gType,
+            coordinates: digitizeDraftVertices,
+            strokeColorHex: defaultColor,
+            fillColorHex: defaultColor,
+            fillOpacity: 0.25,
+            lineWidth: 3.0
+        )
+    }
+
+    func beginEditDigitizedFeature(_ feature: DigitizedFeature) {
+        selectedDigitizedFeature = nil
+        editingDigitizedDraft = DigitizedFeatureDraft(
+            existingId: feature.id,
+            layerName: feature.layerName,
+            title: feature.title,
+            description: feature.description,
+            geometryType: feature.geometryType,
+            coordinates: feature.coordinates,
+            strokeColorHex: feature.strokeColorHex,
+            fillColorHex: feature.fillColorHex,
+            fillOpacity: feature.fillOpacity,
+            lineWidth: feature.lineWidth,
+            oreGrade: feature.oreGrade,
+            miningMethod: feature.miningMethod,
+            assayValue: feature.assayValue,
+            attributes: feature.attributes,
+            createdAt: feature.createdAt
+        )
+    }
+
+    func saveDigitizedDraft(_ draft: DigitizedFeatureDraft) {
+        guard let map = activeMap else { return }
+        let now = Date().timeIntervalSince1970
+        let cleanTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let record = DigitizedFeature(
+            id: draft.existingId ?? UUID().uuidString,
+            mapId: map.id,
+            layerName: draft.layerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Digitasi Lapangan" : draft.layerName,
+            title: cleanTitle.isEmpty ? "Fitur Digitasi" : cleanTitle,
+            description: draft.description,
+            geometryType: draft.geometryType,
+            coordinates: draft.coordinates,
+            strokeColorHex: draft.strokeColorHex,
+            fillColorHex: draft.fillColorHex,
+            fillOpacity: draft.fillOpacity,
+            lineWidth: draft.lineWidth,
+            oreGrade: draft.oreGrade,
+            miningMethod: draft.miningMethod,
+            assayValue: draft.assayValue,
+            attributes: draft.attributes,
+            createdAt: draft.existingId != nil ? draft.createdAt : now,
+            updatedAt: now
+        )
+        repo.upsertDigitizedFeature(record)
+        digitizedFeatures = repo.listDigitizedFeatures(for: map.id)
+        editingDigitizedDraft = nil
+        digitizeDraftVertices = []
+        toolMode = .normal
+        showToast("Fitur '\(record.title)' disimpan • \(record.metricsSummary())")
+        scheduleHandoffBroadcast()
+    }
+
+    func deleteDigitizedFeature(_ feature: DigitizedFeature) {
+        repo.deleteDigitizedFeature(feature)
+        if let map = activeMap {
+            digitizedFeatures = repo.listDigitizedFeatures(for: map.id)
+        }
+        selectedDigitizedFeature = nil
+        showToast("Fitur '\(feature.title)' dihapus")
+        scheduleHandoffBroadcast()
+    }
+
+    func focusOnDigitizedFeature(_ feature: DigitizedFeature) {
+        if let pt = feature.primaryGeoPoint {
+            focusOnGeoPoint(pt, zoom: activeMap?.isOsmMap == true ? 17.0 : 4.0)
+        }
+    }
+
+    // MARK: - Apple Continuity Handoff (iPhone <-> iPad Seamless Resume)
+
+    func buildHandoffPayload() -> HandoffSessionPayload? {
+        guard let map = activeMap else { return nil }
+        let center = crosshairGeo ?? gpsState.geoPoint ?? map.transform.centerGeo() ?? GeoPoint(latitude: -2.5489, longitude: 118.0149)
+        let activeDigType: String?
+        switch toolMode {
+        case .digitizePoint: activeDigType = DigitizeGeometryType.point.rawValue
+        case .digitizeLine: activeDigType = DigitizeGeometryType.polyline.rawValue
+        case .digitizePolygon: activeDigType = DigitizeGeometryType.polygon.rawValue
+        default: activeDigType = nil
+        }
+
+        return HandoffSessionPayload(
+            mapId: map.id,
+            mapName: map.name,
+            isOsmMap: map.isOsmMap,
+            osmBasemapStyleRaw: osmBasemapStyle.rawValue,
+            transform: map.transform,
+            centerLat: center.latitude,
+            centerLon: center.longitude,
+            zoomLevel: currentZoomLevel,
+            coordFormatRaw: coordFormat.rawValue,
+            utmZoneId: selectedUtmZone.id,
+            stakeoutTarget: stakeoutTarget,
+            placemarks: placemarks,
+            digitizedFeatures: digitizedFeatures,
+            draftVertices: digitizeDraftVertices,
+            activeDigitizeTypeRaw: activeDigType,
+            sourceDeviceName: UIDevice.current.name,
+            timestamp: Date().timeIntervalSince1970
+        )
+    }
+
+    func scheduleHandoffBroadcast() {
+        guard activeMap != nil else { return }
+        handoffThrottleTask?.cancel()
+        handoffThrottleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled, let self, let payload = self.buildHandoffPayload() else { return }
+            self.handoffManager.updateHandoff(payload: payload)
+        }
+    }
+
+    func restoreFromHandoffActivity(_ activity: NSUserActivity) {
+        guard let payload = handoffManager.decodeIncomingActivity(activity) else { return }
+        restoreFromHandoffPayload(payload)
+    }
+
+    func restoreFromHandoffPayload(_ payload: HandoffSessionPayload) {
+        refreshMaps()
+        // 1. Find existing map by ID or Name; otherwise create synced OSM canvas with same transform & name
+        let targetMap: PdfMapRecord
+        if let exact = maps.first(where: { $0.id == payload.mapId }) {
+            targetMap = exact
+        } else if let byName = maps.first(where: { $0.name.caseInsensitiveCompare(payload.mapName) == .orderedSame }) {
+            targetMap = byName
+        } else {
+            let created = repo.createOsmMap(
+                name: "\(payload.mapName) (Handoff)",
+                centerLat: payload.centerLat,
+                centerLon: payload.centerLon
+            )
+            refreshMaps()
+            targetMap = created
+        }
+
+        // 2. Restore user preferences & Basemap
+        if let fmt = CoordFormat(rawValue: payload.coordFormatRaw) {
+            coordFormat = fmt
+        }
+        setUtmZone(IndonesiaUtmCatalog.byId(payload.utmZoneId))
+        if let style = OsmBasemapStyle(rawValue: payload.osmBasemapStyleRaw) {
+            setOsmBasemapStyle(style)
+        }
+
+        // 3. Merge incoming placemarks & digitized features so zero progress is lost!
+        for var pm in payload.placemarks {
+            pm.mapId = targetMap.id
+            repo.upsertPlacemark(pm)
+        }
+        for var df in payload.digitizedFeatures {
+            df.mapId = targetMap.id
+            repo.upsertDigitizedFeature(df)
+        }
+
+        // 4. Open map and restore exact viewport, stakeout, and in-progress digitizing vertices
+        openMap(targetMap)
+        stakeoutTarget = payload.stakeoutTarget
+        digitizeDraftVertices = payload.draftVertices
+        if let rawDig = payload.activeDigitizeTypeRaw, let digType = DigitizeGeometryType(rawValue: rawDig) {
+            switch digType {
+            case .point: toolMode = .digitizePoint
+            case .polyline: toolMode = .digitizeLine
+            case .polygon: toolMode = .digitizePolygon
+            }
+        }
+
+        let targetGeo = GeoPoint(latitude: payload.centerLat, longitude: payload.centerLon)
+        crosshairGeo = targetGeo
+        let restoredZoom = payload.zoomLevel > 1.0 ? payload.zoomLevel : (targetMap.isOsmMap ? 16.0 : 2.5)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.focusOnGeoPoint(targetGeo, zoom: restoredZoom)
+        }
+
+        let msg = "Melanjutkan sesi dari \(payload.sourceDeviceName): '\(payload.mapName)' (\(payload.placemarks.count) titik, \(payload.digitizedFeatures.count) digitasi)"
+        handoffBannerMessage = msg
+        showToast(msg)
+    }
+
+    func exportHandoffSessionPackage(destination: ExportDestination = .airDrop) {
+        guard let payload = buildHandoffPayload() else {
+            showToast("Buka peta terlebih dahulu untuk mengirim sesi Handoff")
+            return
+        }
+        do {
+            let url = try handoffManager.exportSessionFile(payload: payload, in: repo.exportsDirectoryURL)
+            pendingExport = PendingExportPayload(url: url, destination: destination)
+        } catch {
+            showToast("Gagal membuat paket sesi: \(error.localizedDescription)")
+        }
+    }
+
+    func importHandoffSessionPackage(from url: URL) {
+        do {
+            let payload = try handoffManager.importSessionFile(from: url)
+            restoreFromHandoffPayload(payload)
+        } catch {
+            showToast("Gagal membuka sesi .ammproj: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Open-In / Share Sheet File Handler
@@ -672,20 +1220,24 @@ final class MapViewModel: ObservableObject {
         switch ext {
         case "pdf":
             importGeoPdf(from: url)
-        case "kml", "kmz", "dxf":
+        case "tif", "tiff":
+            importGeoTiff(from: url)
+        case "ammproj":
+            importHandoffSessionPackage(from: url)
+        case "kml", "kmz", "dxf", "gpkg", "shp", "zip", "csv", "tsv", "txt", "00t", "ecw", "geojson", "json":
             if activeMap != nil {
                 importVectorFile(from: url)
             } else if let firstMap = maps.first {
                 openMap(firstMap)
                 importVectorFile(from: url)
             } else {
-                let osm = repo.createOsmMap(name: "Peta OSM (\(url.deletingPathExtension().lastPathComponent))", centerLat: nil, centerLon: nil)
+                let osm = repo.createOsmMap(name: "Proyek GIS (\(url.deletingPathExtension().lastPathComponent))", centerLat: nil, centerLon: nil)
                 refreshMaps()
                 openMap(osm)
                 importVectorFile(from: url)
             }
         default:
-            showToast("Format .\(ext) tidak didukung. Gunakan PDF, KMZ, KML, atau DXF.")
+            showToast("Format .\(ext) tidak didukung. Gunakan GeoPDF, TIFF, GPKG, SHP, CSV, 00T, ECW, DXF, KMZ, KML, atau GeoJSON.")
         }
     }
 

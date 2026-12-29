@@ -7,6 +7,7 @@ private struct StoreSnapshot: Codable {
     var maps: [PdfMapRecord]
     var placemarks: [UserPlacemark]
     var layers: [KmlLayerRecord]
+    var digitizedFeatures: [DigitizedFeature]? = nil
 }
 
 enum MapRepositoryError: LocalizedError {
@@ -17,13 +18,14 @@ enum MapRepositoryError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidFile: return "File tidak dapat dibaca atau format tidak didukung."
-        case .pdfRenderFailed: return "Gagal merender halaman PDF."
+        case .pdfRenderFailed: return "Gagal merender halaman PDF/TIFF."
         case .layerParseFailed(let msg): return msg
         }
     }
 }
 
-/// Local storage, file management, sharp vector GeoPDF rendering, and KML/KMZ/DXF persistence.
+/// Local storage, file management, sharp vector GeoPDF / GeoTIFF rendering,
+/// digitized QGIS features, and GPKG/SHP/CSV/00T/ECW/DXF/KMZ/KML persistence.
 final class MapRepository {
     static let shared = MapRepository()
 
@@ -57,9 +59,11 @@ final class MapRepository {
            let decoded = try? JSONDecoder().decode(StoreSnapshot.self, from: data) {
             snapshot = decoded
         } else {
-            snapshot = StoreSnapshot(maps: [], placemarks: [], layers: [])
+            snapshot = StoreSnapshot(maps: [], placemarks: [], layers: [], digitizedFeatures: [])
         }
     }
+
+    var exportsDirectoryURL: URL { exportsDir }
 
     // MARK: - Persistence Helpers
 
@@ -131,6 +135,7 @@ final class MapRepository {
         snapshot.maps.removeAll { $0.id == map.id }
         snapshot.layers.removeAll { $0.mapId == map.id }
         snapshot.placemarks.removeAll { $0.mapId == map.id }
+        snapshot.digitizedFeatures?.removeAll { $0.mapId == map.id }
         saveLocked()
     }
 
@@ -167,6 +172,62 @@ final class MapRepository {
             thumbnailPath: thumbPath,
             transform: parsed.transform,
             pageCount: parsed.pageCount,
+            createdAt: now,
+            lastOpenedAt: now,
+            placemarkCount: 0,
+            layerCount: 0
+        )
+
+        lock.lock()
+        snapshot.maps.insert(record, at: 0)
+        saveLocked()
+        lock.unlock()
+        return record
+    }
+
+    func importGeoTiff(from sourceURL: URL, utmZone: IndonesiaUtmZone) throws -> PdfMapRecord {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let id = UUID().uuidString
+        let rawName = sourceURL.deletingPathExtension().lastPathComponent
+        let cleanName = rawName.isEmpty ? "Raster GeoTIFF" : rawName
+        let ext = sourceURL.pathExtension.lowercased() == "tiff" ? "tiff" : "tif"
+        let destURL = mapsDir.appendingPathComponent("\(id).\(ext)")
+
+        if fm.fileExists(atPath: destURL.path) {
+            try fm.removeItem(at: destURL)
+        }
+        try fm.copyItem(at: sourceURL, to: destURL)
+
+        // Copy optional companion world file if readable in same folder
+        for wfExt in ["tfw", "tifw", "wld"] {
+            let wfSrc = sourceURL.deletingPathExtension().appendingPathExtension(wfExt)
+            if fm.fileExists(atPath: wfSrc.path) {
+                let wfDest = destURL.deletingPathExtension().appendingPathExtension(wfExt)
+                try? fm.copyItem(at: wfSrc, to: wfDest)
+            }
+        }
+
+        let parsed = GeoTiffParser.parse(url: destURL, fallbackUtmZone: utmZone)
+        let thumbURL = thumbsDir.appendingPathComponent("\(id).png")
+        let thumbPath: String?
+        if let thumbImg = GeoTiffParser.renderImage(atPath: destURL.path, maxDimension: 420),
+           let pngData = thumbImg.pngData() {
+            try? pngData.write(to: thumbURL, options: .atomic)
+            thumbPath = thumbURL.path
+        } else {
+            thumbPath = nil
+        }
+
+        let now = Date().timeIntervalSince1970
+        let record = PdfMapRecord(
+            id: id,
+            name: cleanName,
+            filePath: destURL.path,
+            thumbnailPath: thumbPath,
+            transform: parsed.transform,
+            pageCount: 1,
             createdAt: now,
             lastOpenedAt: now,
             placemarkCount: 0,
@@ -258,7 +319,37 @@ final class MapRepository {
         saveLocked()
     }
 
-    // MARK: - KML / KMZ / DXF Layers
+    // MARK: - Digitized GIS Features CRUD (QGIS Digitizing)
+
+    func listDigitizedFeatures(for mapId: String) -> [DigitizedFeature] {
+        lock.lock()
+        defer { lock.unlock() }
+        return (snapshot.digitizedFeatures ?? [])
+            .filter { $0.mapId == mapId }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func upsertDigitizedFeature(_ feature: DigitizedFeature) {
+        lock.lock()
+        defer { lock.unlock() }
+        var list = snapshot.digitizedFeatures ?? []
+        if let idx = list.firstIndex(where: { $0.id == feature.id }) {
+            list[idx] = feature
+        } else {
+            list.insert(feature, at: 0)
+        }
+        snapshot.digitizedFeatures = list
+        saveLocked()
+    }
+
+    func deleteDigitizedFeature(_ feature: DigitizedFeature) {
+        lock.lock()
+        defer { lock.unlock() }
+        snapshot.digitizedFeatures?.removeAll { $0.id == feature.id }
+        saveLocked()
+    }
+
+    // MARK: - Pro GIS & Vector Layers (GPKG / SHP / CSV / 00T / ECW / GeoJSON / DXF / KMZ / KML)
 
     func loadLayers(for mapId: String) -> [KmlLayerRecord] {
         lock.lock()
@@ -269,10 +360,23 @@ final class MapRepository {
             var copy = layer
             let url = URL(fileURLWithPath: layer.filePath)
             let ext = url.pathExtension.lowercased()
-            if ext == "dxf" {
-                let utmSidecar = readDxfUtmSidecar(for: url) ?? IndonesiaUtmCatalog.auto
+            let utmSidecar = readDxfUtmSidecar(for: url) ?? IndonesiaUtmCatalog.auto
+            switch ext {
+            case "dxf":
                 copy.document = try? DxfParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name)
-            } else {
+            case "gpkg":
+                copy.document = try? GeoPackageParser.parseFile(at: url, fallbackUtmZone: utmSidecar, fallbackName: layer.name)
+            case "shp", "zip":
+                copy.document = try? ShapefileParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name)
+            case "csv", "tsv", "txt":
+                copy.document = try? CsvPointsParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name)
+            case "00t":
+                copy.document = try? VulcanTriangulationParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name)
+            case "ecw":
+                copy.document = (try? EcwRasterParser.parseFile(at: url, utmZone: utmSidecar, fallbackName: layer.name))?.document
+            case "geojson", "json":
+                copy.document = try? GeoJsonAndCsvIO.parseGeoJson(at: url, fallbackName: layer.name)
+            default:
                 let mediaDir = layersDir.appendingPathComponent("media_\(layer.id)", isDirectory: true)
                 copy.document = KmlParser.parseFile(at: url, extractMediaDir: mediaDir)
             }
@@ -286,14 +390,32 @@ final class MapRepository {
 
         let layerId = UUID().uuidString
         let ext = sourceURL.pathExtension.lowercased()
-        let safeExt = ["kml", "kmz", "dxf"].contains(ext) ? ext : "kml"
+        let supported = ["kml", "kmz", "dxf", "gpkg", "shp", "zip", "csv", "tsv", "txt", "00t", "ecw", "geojson", "json"]
+        let safeExt = supported.contains(ext) ? ext : "kml"
         let displayName = sourceURL.deletingPathExtension().lastPathComponent
         let destURL = layersDir.appendingPathComponent("\(layerId).\(safeExt)")
         if fm.fileExists(atPath: destURL.path) {
             try fm.removeItem(at: destURL)
         }
         try fm.copyItem(at: sourceURL, to: destURL)
-        return (layerId, displayName.isEmpty ? "Layer Vektor" : displayName, destURL)
+
+        // Copy sidecar files if accessible alongside SHP or ECW
+        if safeExt == "shp" {
+            for sideExt in ["dbf", "prj", "shx"] {
+                let srcSide = sourceURL.deletingPathExtension().appendingPathExtension(sideExt)
+                if fm.fileExists(atPath: srcSide.path) {
+                    try? fm.copyItem(at: srcSide, to: destURL.deletingPathExtension().appendingPathExtension(sideExt))
+                }
+            }
+        } else if safeExt == "ecw" {
+            for sideExt in ["eww", "ers"] {
+                let srcSide = sourceURL.deletingPathExtension().appendingPathExtension(sideExt)
+                if fm.fileExists(atPath: srcSide.path) {
+                    try? fm.copyItem(at: srcSide, to: destURL.deletingPathExtension().appendingPathExtension(sideExt))
+                }
+            }
+        }
+        return (layerId, displayName.isEmpty ? "Layer GIS" : displayName, destURL)
     }
 
     func finalizeKmlOrKmzImport(
@@ -399,7 +521,44 @@ final class MapRepository {
         stagedURL: URL,
         utmZone: IndonesiaUtmZone
     ) throws -> (layer: KmlLayerRecord, importedPoints: Int, vectorFeatureCount: Int) {
-        let doc = try DxfParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName)
+        try finalizeProGisLayerImport(
+            map: map,
+            layerId: layerId,
+            displayName: displayName,
+            stagedURL: stagedURL,
+            format: .dxf,
+            utmZone: utmZone
+        )
+    }
+
+    func finalizeProGisLayerImport(
+        map: PdfMapRecord,
+        layerId: String,
+        displayName: String,
+        stagedURL: URL,
+        format: GisLayerFormat,
+        utmZone: IndonesiaUtmZone
+    ) throws -> (layer: KmlLayerRecord, importedPoints: Int, vectorFeatureCount: Int) {
+        let doc: KmlDocument
+        switch format {
+        case .dxf:
+            doc = try DxfParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName)
+        case .gpkg:
+            doc = try GeoPackageParser.parseFile(at: stagedURL, fallbackUtmZone: utmZone, fallbackName: displayName)
+        case .shp:
+            doc = try ShapefileParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName)
+        case .csv:
+            doc = try CsvPointsParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName)
+        case .vulcan00t:
+            doc = try VulcanTriangulationParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName)
+        case .ecw:
+            doc = try EcwRasterParser.parseFile(at: stagedURL, utmZone: utmZone, fallbackName: displayName).document
+        case .geoJson:
+            doc = try GeoJsonAndCsvIO.parseGeoJson(at: stagedURL, fallbackName: displayName)
+        default:
+            let mediaDir = layersDir.appendingPathComponent("media_\(layerId)", isDirectory: true)
+            doc = KmlParser.parseFile(at: stagedURL, extractMediaDir: mediaDir)
+        }
         saveDxfUtmSidecar(utmZone, for: stagedURL)
 
         let now = Date().timeIntervalSince1970
@@ -500,6 +659,39 @@ final class MapRepository {
         return try KmlExporter.exportKmlFile(to: outURL, documentName: map.name, placemarks: placemarks, vectorLayers: layers)
     }
 
+    func exportGeoJson(
+        map: PdfMapRecord,
+        placemarks: [UserPlacemark],
+        digitizedFeatures: [DigitizedFeature]
+    ) throws -> URL {
+        let safe = sanitizeFilename(map.name)
+        let outURL = exportsDir.appendingPathComponent("\(safe)_QGIS.geojson")
+        try GeoJsonAndCsvIO.exportGeoJson(
+            mapName: map.name,
+            placemarks: placemarks,
+            digitizedFeatures: digitizedFeatures,
+            to: outURL
+        )
+        return outURL
+    }
+
+    func exportCsvPoints(
+        map: PdfMapRecord,
+        placemarks: [UserPlacemark],
+        digitizedFeatures: [DigitizedFeature],
+        utmZonePref: IndonesiaUtmZone
+    ) throws -> URL {
+        let safe = sanitizeFilename(map.name)
+        let outURL = exportsDir.appendingPathComponent("\(safe)_Points_UTM.csv")
+        try GeoJsonAndCsvIO.exportCsvPoints(
+            placemarks: placemarks,
+            digitizedFeatures: digitizedFeatures,
+            utmZonePref: utmZonePref,
+            to: outURL
+        )
+        return outURL
+    }
+
     private func sanitizeFilename(_ name: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-"))
         let cleaned = name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
@@ -507,9 +699,13 @@ final class MapRepository {
         return str.isEmpty ? "AMM_Maps_Export" : str
     }
 
-    // MARK: - Sharp Vector PDF Rendering (Anti-Blur up to 25x Zoom)
+    // MARK: - Sharp Vector GeoPDF & GeoTIFF Raster Rendering (Anti-Blur up to 25x Zoom)
 
     static func renderPdfBaseImage(pdfPath: String, maxDimension: CGFloat = 2048) -> UIImage? {
+        let lower = pdfPath.lowercased()
+        if lower.hasSuffix(".tif") || lower.hasSuffix(".tiff") {
+            return GeoTiffParser.renderImage(atPath: pdfPath, maxDimension: maxDimension)
+        }
         let url = URL(fileURLWithPath: pdfPath)
         guard let doc = CGPDFDocument(url as CFURL), let page = doc.page(at: 1) else { return nil }
         let box = page.getBoxRect(.cropBox).isEmpty ? page.getBoxRect(.mediaBox) : page.getBoxRect(.cropBox)
@@ -539,13 +735,29 @@ final class MapRepository {
         }
     }
 
-    /// Renders a cropped high-resolution vector tile from page 1 of a GeoPDF.
+    /// Renders a cropped high-resolution vector tile from page 1 of a GeoPDF or full-res GeoTIFF crop.
     /// `cropNormRect` uses top-left normalized page coordinates in `[0, 1] x [0, 1]`.
     static func renderPdfViewportTile(
         pdfPath: String,
         cropNormRect: CGRect,
         outputPixelSize: CGSize
     ) -> UIImage? {
+        let lower = pdfPath.lowercased()
+        if lower.hasSuffix(".tif") || lower.hasSuffix(".tiff") {
+            guard let fullImg = GeoTiffParser.renderImage(atPath: pdfPath, maxDimension: 6000),
+                  let cgFull = fullImg.cgImage else { return nil }
+            let pw = CGFloat(cgFull.width)
+            let ph = CGFloat(cgFull.height)
+            let cropPx = CGRect(
+                x: max(0, cropNormRect.minX * pw),
+                y: max(0, cropNormRect.minY * ph),
+                width: min(pw, cropNormRect.width * pw),
+                height: min(ph, cropNormRect.height * ph)
+            ).integral
+            guard cropPx.width >= 4, cropPx.height >= 4,
+                  let cropped = cgFull.cropping(to: cropPx) else { return nil }
+            return UIImage(cgImage: cropped)
+        }
         let url = URL(fileURLWithPath: pdfPath)
         guard let doc = CGPDFDocument(url as CFURL), let page = doc.page(at: 1) else { return nil }
         let box = page.getBoxRect(.cropBox).isEmpty ? page.getBoxRect(.mediaBox) : page.getBoxRect(.cropBox)

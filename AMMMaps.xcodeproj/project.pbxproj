@@ -34,6 +34,17 @@
 		2EF11A3A6FD8C51E6B50725C /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71D6CBF31890ECB4CE764411 /* Theme.swift */; };
 		1FE5257E5A0B1396C15535F6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9C5B662FFEE1F8DD52A053BE /* Assets.xcassets */; };
 		DD0DC3C5ECD57EE684C5F56C /* avenza_icons in Resources */ = {isa = PBXBuildFile; fileRef = 8B2E6E241AFD278A7048885F /* avenza_icons */; };
+		0870710AEC44839BC4B37543 /* QgisDigitizeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE755BCB3055CD68356E7D37 /* QgisDigitizeModels.swift */; };
+		506BE2FA1794D43D471EC682 /* HandoffManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E087A1DD9D26D9DD63498940 /* HandoffManager.swift */; };
+		D27F40C68D787013DEE15264 /* GeoPackageParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A5074BD20346AB15552245B /* GeoPackageParser.swift */; };
+		94D434A923C885438F4CFD97 /* ShapefileParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1783BB4FDCA2255AF762DDB5 /* ShapefileParser.swift */; };
+		AB21EEB3A569B5859548C038 /* CsvPointsParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0131126C5B4A6B8D0C9B3AD7 /* CsvPointsParser.swift */; };
+		46F305A93725B20959DD8C39 /* GeoTiffParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28821019729BDE8DC8C64D6 /* GeoTiffParser.swift */; };
+		5BDAB2F159CFE1DF9B29627C /* VulcanTriangulationParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8CCBD0F984F7555D64F7191 /* VulcanTriangulationParser.swift */; };
+		2804276A9ECA3E705FB26941 /* EcwRasterParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD961BA97B9AFF17C5ED4F12 /* EcwRasterParser.swift */; };
+		CDBA9FA040330260EB6E071A /* GeoJsonAndCsvExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAAF801FBD0F709A84A1D5BE /* GeoJsonAndCsvExporter.swift */; };
+		BAC3D4811679B99E4380B8A1 /* QgisPanelsAndSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CC46E9AFFAB0EF3AD1EFFD3 /* QgisPanelsAndSheets.swift */; };
+		E17AD8ADB23E2FA290D1F60A /* IPadQgisWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C09455DAE81E60A764E6AB89 /* IPadQgisWorkspaceView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -66,6 +77,17 @@
 		9C5B662FFEE1F8DD52A053BE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		8B2E6E241AFD278A7048885F /* avenza_icons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = avenza_icons; sourceTree = "<group>"; };
 		4ACD722F9EE2D0500FE8B77E /* AMMMaps.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AMMMaps.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BE755BCB3055CD68356E7D37 /* QgisDigitizeModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QgisDigitizeModels.swift; sourceTree = "<group>"; };
+		E087A1DD9D26D9DD63498940 /* HandoffManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandoffManager.swift; sourceTree = "<group>"; };
+		3A5074BD20346AB15552245B /* GeoPackageParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoPackageParser.swift; sourceTree = "<group>"; };
+		1783BB4FDCA2255AF762DDB5 /* ShapefileParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShapefileParser.swift; sourceTree = "<group>"; };
+		0131126C5B4A6B8D0C9B3AD7 /* CsvPointsParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CsvPointsParser.swift; sourceTree = "<group>"; };
+		B28821019729BDE8DC8C64D6 /* GeoTiffParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoTiffParser.swift; sourceTree = "<group>"; };
+		A8CCBD0F984F7555D64F7191 /* VulcanTriangulationParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VulcanTriangulationParser.swift; sourceTree = "<group>"; };
+		CD961BA97B9AFF17C5ED4F12 /* EcwRasterParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EcwRasterParser.swift; sourceTree = "<group>"; };
+		EAAF801FBD0F709A84A1D5BE /* GeoJsonAndCsvExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoJsonAndCsvExporter.swift; sourceTree = "<group>"; };
+		3CC46E9AFFAB0EF3AD1EFFD3 /* QgisPanelsAndSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QgisPanelsAndSheets.swift; sourceTree = "<group>"; };
+		C09455DAE81E60A764E6AB89 /* IPadQgisWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadQgisWorkspaceView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -132,6 +154,7 @@
 			children = (
 				1C2D85B75C647589740CAAD2 /* AvenzaSymbol.swift */,
 				686E5103D4E0F559B4B2C5E8 /* MapModels.swift */,
+				BE755BCB3055CD68356E7D37 /* QgisDigitizeModels.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -154,6 +177,13 @@
 				AAD4CC8E73379DF86BD58419 /* KmlModels.swift */,
 				633167A0B018AFA456894A27 /* KmlParser.swift */,
 				2A3DEDA74ADFCC34FA4A6D8A /* ZipArchiveHelper.swift */,
+				3A5074BD20346AB15552245B /* GeoPackageParser.swift */,
+				1783BB4FDCA2255AF762DDB5 /* ShapefileParser.swift */,
+				0131126C5B4A6B8D0C9B3AD7 /* CsvPointsParser.swift */,
+				B28821019729BDE8DC8C64D6 /* GeoTiffParser.swift */,
+				A8CCBD0F984F7555D64F7191 /* VulcanTriangulationParser.swift */,
+				CD961BA97B9AFF17C5ED4F12 /* EcwRasterParser.swift */,
+				EAAF801FBD0F709A84A1D5BE /* GeoJsonAndCsvExporter.swift */,
 			);
 			path = Parsers;
 			sourceTree = "<group>";
@@ -166,6 +196,7 @@
 				D419D1CD1EA98508681A21D7 /* MapRepository.swift */,
 				16E29A22E407E5DC4B4A8E6E /* MapViewModel.swift */,
 				78A0A4211E3CB2BF60800D6D /* OsmTileManager.swift */,
+				E087A1DD9D26D9DD63498940 /* HandoffManager.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -182,6 +213,8 @@
 				414E442D48138741361443CC /* MapViewerView.swift */,
 				C33EF5F15323C452F39406CE /* StakeoutSheetAndHud.swift */,
 				71D6CBF31890ECB4CE764411 /* Theme.swift */,
+				3CC46E9AFFAB0EF3AD1EFFD3 /* QgisPanelsAndSheets.swift */,
+				C09455DAE81E60A764E6AB89 /* IPadQgisWorkspaceView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -282,6 +315,17 @@
 				6035751C1D77CFD0300647CF /* MapViewerView.swift in Sources */,
 				3942FED088889F4A2CA898FD /* StakeoutSheetAndHud.swift in Sources */,
 				2EF11A3A6FD8C51E6B50725C /* Theme.swift in Sources */,
+				0870710AEC44839BC4B37543 /* QgisDigitizeModels.swift in Sources */,
+				506BE2FA1794D43D471EC682 /* HandoffManager.swift in Sources */,
+				D27F40C68D787013DEE15264 /* GeoPackageParser.swift in Sources */,
+				94D434A923C885438F4CFD97 /* ShapefileParser.swift in Sources */,
+				AB21EEB3A569B5859548C038 /* CsvPointsParser.swift in Sources */,
+				46F305A93725B20959DD8C39 /* GeoTiffParser.swift in Sources */,
+				5BDAB2F159CFE1DF9B29627C /* VulcanTriangulationParser.swift in Sources */,
+				2804276A9ECA3E705FB26941 /* EcwRasterParser.swift in Sources */,
+				CDBA9FA040330260EB6E071A /* GeoJsonAndCsvExporter.swift in Sources */,
+				BAC3D4811679B99E4380B8A1 /* QgisPanelsAndSheets.swift in Sources */,
+				E17AD8ADB23E2FA290D1F60A /* IPadQgisWorkspaceView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -332,7 +376,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 300;
+				CURRENT_PROJECT_VERSION = 400;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMaps/App/Info.plist;
@@ -341,14 +385,18 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -357,7 +405,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 300;
+				CURRENT_PROJECT_VERSION = 400;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMaps/App/Info.plist;
@@ -366,14 +414,18 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 4.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};

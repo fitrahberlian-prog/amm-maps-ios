@@ -7,6 +7,16 @@ enum MapToolMode: Equatable {
     case measureDistance
     case calibratePoint1
     case calibratePoint2
+    case digitizePoint
+    case digitizeLine
+    case digitizePolygon
+
+    var isDigitizing: Bool {
+        switch self {
+        case .digitizePoint, .digitizeLine, .digitizePolygon: return true
+        default: return false
+        }
+    }
 }
 
 enum AppThemeMode: String, CaseIterable, Codable {
@@ -76,6 +86,10 @@ struct PdfMapRecord: Identifiable, Codable, Equatable {
     var layerCount: Int = 0
 
     var isOsmMap: Bool { filePath.hasPrefix("osm://") }
+    var isRasterTiff: Bool {
+        let lower = filePath.lowercased()
+        return lower.hasSuffix(".tif") || lower.hasSuffix(".tiff")
+    }
 }
 
 struct UserPlacemark: Identifiable, Codable, Equatable {
@@ -122,6 +136,10 @@ struct KmlLayerRecord: Identifiable, Codable, Equatable {
     var featureCount: Int
     var createdAt: Double
     var document: KmlDocument? = nil
+
+    var format: GisLayerFormat {
+        GisLayerFormat.detect(from: URL(fileURLWithPath: filePath))
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, mapId, name, filePath, isVisible, featureCount, createdAt

@@ -22,12 +22,20 @@ struct InteractiveGeoPdfCanvasView: View {
     let zoomCommand: MapZoomCommand?
     let isDark: Bool
 
+    var digitizedFeatures: [DigitizedFeature] = []
+    var showDigitizedFeatures: Bool = true
+    var digitizeDraftVertices: [GeoPoint] = []
+    var rasterOpacity: Double = 1.0
+
     let onCrosshairChanged: (GeoPoint?, PagePoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
     let onKmlFeatureTapped: (KmlFeature) -> Void
     let onLongPressPoint: (GeoPoint?, PagePoint) -> Void
     let onMeasureTap: (GeoPoint) -> Void
     let onCalibrateTap: (PagePoint) -> Void
+    var onDigitizeTapGeo: ((GeoPoint) -> Void)? = nil
+    var onDigitizedFeatureTapped: ((DigitizedFeature) -> Void)? = nil
+    var onZoomChanged: ((Double) -> Void)? = nil
 
     @State private var baseImage: UIImage? = nil
     @State private var highResTile: HighResPdfTile? = nil
@@ -62,7 +70,7 @@ struct InteractiveGeoPdfCanvasView: View {
                     VStack(spacing: 10) {
                         ProgressView()
                             .tint(.white)
-                        Text("Merender GeoPDF...")
+                        Text(map.isRasterTiff ? "Merender GeoTIFF..." : "Merender GeoPDF...")
                             .font(.caption)
                             .foregroundColor(.white.opacity(0.85))
                     }
@@ -161,14 +169,16 @@ struct InteractiveGeoPdfCanvasView: View {
         )
 
         if let img = baseImage {
-            context.draw(Image(uiImage: img), in: pageDrawRect)
-        }
-
-        if let tile = highResTile, scale > 1.65 {
-            let tTL = pageToScreen(PagePoint(x: tile.normRect.minX, y: tile.normRect.minY), size: size)
-            let tBR = pageToScreen(PagePoint(x: tile.normRect.maxX, y: tile.normRect.maxY), size: size)
-            let tileRect = CGRect(x: tTL.x, y: tTL.y, width: tBR.x - tTL.x, height: tBR.y - tTL.y)
-            context.draw(Image(uiImage: tile.image), in: tileRect)
+            context.drawLayer { layerCtx in
+                layerCtx.opacity = rasterOpacity
+                layerCtx.draw(Image(uiImage: img), in: pageDrawRect)
+                if let tile = highResTile, scale > 1.65 {
+                    let tTL = pageToScreen(PagePoint(x: tile.normRect.minX, y: tile.normRect.minY), size: size)
+                    let tBR = pageToScreen(PagePoint(x: tile.normRect.maxX, y: tile.normRect.maxY), size: size)
+                    let tileRect = CGRect(x: tTL.x, y: tTL.y, width: tBR.x - tTL.x, height: tBR.y - tTL.y)
+                    layerCtx.draw(Image(uiImage: tile.image), in: tileRect)
+                }
+            }
         }
 
         // Night mode anti-glare dimming veil over bright PDF paper
@@ -176,9 +186,19 @@ struct InteractiveGeoPdfCanvasView: View {
             context.fill(Path(pageDrawRect), with: .color(Color.black.opacity(0.28)))
         }
 
-        // KML / KMZ / DXF vector layers
+        // KML / KMZ / DXF / GPKG / SHP / CSV / Vulcan .00t / ECW vector layers
         if map.transform.isGeoreferenced {
             drawVectorLayers(context: &context, size: size)
+        }
+
+        // QGIS Digitized Features (Polygons, Polylines, Points)
+        if showDigitizedFeatures && !digitizedFeatures.isEmpty && map.transform.isGeoreferenced {
+            drawDigitizedFeatures(context: &context, size: size)
+        }
+
+        // Active QGIS Digitizing Draft Vertices (Rubber-band preview)
+        if !digitizeDraftVertices.isEmpty && map.transform.isGeoreferenced {
+            drawDigitizeDraft(context: &context, size: size)
         }
 
         // Measure polyline
@@ -199,7 +219,7 @@ struct InteractiveGeoPdfCanvasView: View {
             drawGpsIndicator(context: &context, at: gpsPt, size: size)
         }
 
-        // Center Crosshair when in Drop-Pin, Measure, or Calibration mode
+        // Center Crosshair when in Drop-Pin, Measure, Calibration, or Digitizing mode
         if toolMode != .normal {
             drawCrosshair(context: &context, size: size)
         }
@@ -372,6 +392,104 @@ struct InteractiveGeoPdfCanvasView: View {
         context.fill(dot, with: .color(.white))
     }
 
+    private func drawDigitizedFeatures(context: inout GraphicsContext, size: CGSize) {
+        for feat in digitizedFeatures {
+            let pts = feat.coordinates.compactMap { geoToScreen($0, size: size) }
+            guard !pts.isEmpty else { continue }
+            let strokeColor = Color(hexString: feat.strokeColorHex)
+            let fillColor = Color(hexString: feat.fillColorHex).opacity(feat.fillOpacity)
+            let lw = CGFloat(max(1.5, min(feat.lineWidth, 8.0)))
+
+            switch feat.geometryType {
+            case .polygon:
+                if pts.count >= 3 {
+                    var path = Path()
+                    path.move(to: pts[0])
+                    for p in pts.dropFirst() { path.addLine(to: p) }
+                    path.closeSubpath()
+                    context.fill(path, with: .color(fillColor))
+                    context.stroke(path, with: .color(strokeColor), lineWidth: lw)
+
+                    // Vertex ticks + centroid label
+                    let cx = pts.map(\.x).reduce(0, +) / CGFloat(pts.count)
+                    let cy = pts.map(\.y).reduce(0, +) / CGFloat(pts.count)
+                    drawDigitizedLabel(context: &context, text: feat.title, at: CGPoint(x: cx, y: cy), accent: strokeColor)
+                }
+            case .polyline:
+                if pts.count >= 2 {
+                    var path = Path()
+                    path.move(to: pts[0])
+                    for p in pts.dropFirst() { path.addLine(to: p) }
+                    context.stroke(path, with: .color(strokeColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+                    for p in [pts.first!, pts.last!] {
+                        let dot = Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8))
+                        context.fill(dot, with: .color(strokeColor))
+                        context.stroke(dot, with: .color(.white), lineWidth: 1.5)
+                    }
+                    let mid = pts[pts.count / 2]
+                    drawDigitizedLabel(context: &context, text: feat.title, at: CGPoint(x: mid.x, y: mid.y - 12), accent: strokeColor)
+                }
+            case .point:
+                let sp = pts[0]
+                var diamond = Path()
+                diamond.move(to: CGPoint(x: sp.x, y: sp.y - 9))
+                diamond.addLine(to: CGPoint(x: sp.x + 9, y: sp.y))
+                diamond.addLine(to: CGPoint(x: sp.x, y: sp.y + 9))
+                diamond.addLine(to: CGPoint(x: sp.x - 9, y: sp.y))
+                diamond.closeSubpath()
+                context.fill(diamond, with: .color(strokeColor))
+                context.stroke(diamond, with: .color(.white), lineWidth: 2)
+                drawDigitizedLabel(context: &context, text: feat.title, at: CGPoint(x: sp.x, y: sp.y + 18), accent: strokeColor)
+            }
+        }
+    }
+
+    private func drawDigitizedLabel(context: inout GraphicsContext, text: String, at point: CGPoint, accent: Color) {
+        guard !text.isEmpty else { return }
+        let labelText = Text(text)
+            .font(.system(size: 10.5, weight: .bold))
+            .foregroundColor(.white)
+        let resolved = context.resolve(labelText)
+        let tSize = resolved.measure(in: CGSize(width: 160, height: 20))
+        let pillRect = CGRect(
+            x: point.x - tSize.width / 2 - 6,
+            y: point.y - tSize.height / 2 - 2,
+            width: tSize.width + 12,
+            height: tSize.height + 4
+        )
+        context.fill(Path(roundedRect: pillRect, cornerRadius: 5), with: .color(Color(hex: 0x0F172A, alpha: 0.82)))
+        context.stroke(Path(roundedRect: pillRect, cornerRadius: 5), with: .color(accent.opacity(0.9)), lineWidth: 1)
+        context.draw(resolved, at: point, anchor: .center)
+    }
+
+    private func drawDigitizeDraft(context: inout GraphicsContext, size: CGSize) {
+        let pts = digitizeDraftVertices.compactMap { geoToScreen($0, size: size) }
+        guard !pts.isEmpty else { return }
+        let activeColor = Color(hex: 0x10B981)
+
+        if toolMode == .digitizePolygon && pts.count >= 3 {
+            var poly = Path()
+            poly.move(to: pts[0])
+            for p in pts.dropFirst() { poly.addLine(to: p) }
+            poly.closeSubpath()
+            context.fill(poly, with: .color(activeColor.opacity(0.22)))
+            context.stroke(poly, with: .color(activeColor), style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
+        } else if pts.count >= 2 {
+            var line = Path()
+            line.move(to: pts[0])
+            for p in pts.dropFirst() { line.addLine(to: p) }
+            context.stroke(line, with: .color(activeColor), style: StrokeStyle(lineWidth: 2.8, dash: [6, 4]))
+        }
+
+        for (idx, p) in pts.enumerated() {
+            let dot = Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
+            context.fill(dot, with: .color(idx == 0 ? Color(hex: 0xF59E0B) : activeColor))
+            context.stroke(dot, with: .color(.white), lineWidth: 2)
+            let num = Text("\(idx + 1)").font(.system(size: 8.5, weight: .bold)).foregroundColor(.white)
+            context.draw(num, at: p, anchor: .center)
+        }
+    }
+
     private func drawMeasureOverlay(context: inout GraphicsContext, size: CGSize) {
         let pts = measurePoints.compactMap { geoToScreen($0, size: size) }
         guard !pts.isEmpty else { return }
@@ -391,7 +509,14 @@ struct InteractiveGeoPdfCanvasView: View {
     private func drawCrosshair(context: inout GraphicsContext, size: CGSize) {
         let cx = size.width / 2.0
         let cy = size.height / 2.0
-        let col: Color = (toolMode == .calibratePoint1 || toolMode == .calibratePoint2) ? Color(hex: 0x38BDF8) : AMMTheme.amberAccent
+        let col: Color
+        if toolMode == .calibratePoint1 || toolMode == .calibratePoint2 {
+            col = Color(hex: 0x38BDF8)
+        } else if toolMode.isDigitizing {
+            col = Color(hex: 0x10B981)
+        } else {
+            col = AMMTheme.amberAccent
+        }
         var p = Path()
         p.move(to: CGPoint(x: cx - 22, y: cy))
         p.addLine(to: CGPoint(x: cx + 22, y: cy))
@@ -435,6 +560,7 @@ struct InteractiveGeoPdfCanvasView: View {
                 scale = newS
                 offset = CGSize(width: startO.width * ratio, height: startO.height * ratio)
                 emitCrosshair(size: canvasSize)
+                onZoomChanged?(Double(scale))
             }
             .onEnded { _ in
                 pinchStartScale = nil
@@ -446,6 +572,7 @@ struct InteractiveGeoPdfCanvasView: View {
     private var doubleTapGesture: some Gesture {
         SpatialTapGesture(count: 2)
             .onEnded { value in
+                if toolMode.isDigitizing { return }
                 let nextScale = min(scale * 2.0, maxScale)
                 zoomAround(point: value.location, toScale: nextScale)
             }
@@ -482,13 +609,18 @@ struct InteractiveGeoPdfCanvasView: View {
                 onMeasureTap(g)
             }
             return
+        case .digitizePoint, .digitizeLine, .digitizePolygon:
+            if let g = map.transform.pageToGeo(x: pp.x, y: pp.y) {
+                onDigitizeTapGeo?(g)
+            }
+            return
         case .dropPinCrosshair:
             return
         case .normal:
             break
         }
 
-        // Hit-test placemarks (32pt radius)
+        // Hit-test placemarks (34pt radius)
         let hiddenLayerIds = Set(kmlLayers.filter { !$0.isVisible }.map { $0.id })
         var bestPm: UserPlacemark?
         var bestDist: CGFloat = 34.0
@@ -515,7 +647,26 @@ struct InteractiveGeoPdfCanvasView: View {
             return
         }
 
-        // Hit-test KML/DXF point/line features
+        // Hit-test QGIS digitized features
+        if showDigitizedFeatures && map.transform.isGeoreferenced {
+            for feat in digitizedFeatures {
+                let pts = feat.coordinates.compactMap { geoToScreen($0, size: canvasSize) }
+                if pts.contains(where: { hypot($0.x - loc.x, $0.y - loc.y) < 26.0 }) {
+                    onDigitizedFeatureTapped?(feat)
+                    return
+                }
+                if feat.geometryType == .polygon && pts.count >= 3 {
+                    let cx = pts.map(\.x).reduce(0, +) / CGFloat(pts.count)
+                    let cy = pts.map(\.y).reduce(0, +) / CGFloat(pts.count)
+                    if hypot(cx - loc.x, cy - loc.y) < 32.0 {
+                        onDigitizedFeatureTapped?(feat)
+                        return
+                    }
+                }
+            }
+        }
+
+        // Hit-test KML/DXF/GPKG/SHP/CSV/Vulcan point features
         if map.transform.isGeoreferenced {
             for layer in kmlLayers where layer.isVisible {
                 for feat in layer.document?.features ?? [] {
@@ -546,6 +697,7 @@ struct InteractiveGeoPdfCanvasView: View {
                 height: dy - (dy - offset.height) * ratio
             )
         }
+        onZoomChanged?(Double(clamped))
         emitCrosshair(size: canvasSize)
         scheduleHighResTileRender()
     }
@@ -563,6 +715,7 @@ struct InteractiveGeoPdfCanvasView: View {
                 offset = .zero
             }
             highResTile = nil
+            onZoomChanged?(1.0)
             emitCrosshair(size: canvasSize)
         }
     }
@@ -579,6 +732,7 @@ struct InteractiveGeoPdfCanvasView: View {
             scale = newScale
             offset = CGSize(width: -(bx - cx) * newScale, height: -(by - cy) * newScale)
         }
+        onZoomChanged?(Double(newScale))
         emitCrosshair(size: canvasSize)
         scheduleHighResTileRender()
     }

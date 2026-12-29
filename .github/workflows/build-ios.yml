@@ -16,7 +16,7 @@ jobs:
         run: |
           xcodebuild -version
 
-      - name: Build AMM Maps iPhone App (Release, Unsigned)
+      - name: Build AMM Maps Universal (iPhone + iPad) Release Unsigned
         run: |
           xcodebuild \
             -project AMMMaps.xcodeproj \
@@ -35,10 +35,10 @@ jobs:
           mkdir -p build/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/AMMMaps.app build/Payload/
           cd build
-          zip -r AMM-Maps-iOS-v3.0.0-unsigned.ipa Payload
+          zip -r AMM-Maps-iOS-iPad-v4.0.0-unsigned.ipa Payload
 
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AMM-Maps-iOS-v3.0.0-ipa
-          path: build/AMM-Maps-iOS-v3.0.0-unsigned.ipa
+          name: AMM-Maps-iOS-iPad-v4.0.0-ipa
+          path: build/AMM-Maps-iOS-iPad-v4.0.0-unsigned.ipa

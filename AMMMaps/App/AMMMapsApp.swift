@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct AMMMapsApp: App {
@@ -10,6 +11,12 @@ struct AMMMapsApp: App {
                 .onOpenURL { url in
                     viewModel.handleIncomingFileURL(url)
                 }
+                .onContinueUserActivity(HandoffActivityType.viewMap) { activity in
+                    viewModel.restoreFromHandoffActivity(activity)
+                }
+                .onContinueUserActivity(HandoffActivityType.digitize) { activity in
+                    viewModel.restoreFromHandoffActivity(activity)
+                }
         }
     }
 }
@@ -17,6 +24,10 @@ struct AMMMapsApp: App {
 struct AMMRootView: View {
     @ObservedObject var viewModel: MapViewModel
     @Environment(\.colorScheme) private var systemColorScheme
+
+    private var isIPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
 
     private var effectiveIsDark: Bool {
         switch viewModel.themeMode {
@@ -37,7 +48,11 @@ struct AMMRootView: View {
     var body: some View {
         ZStack {
             if let map = viewModel.activeMap {
-                MapViewerView(viewModel: viewModel, map: map, isDark: effectiveIsDark)
+                if isIPad {
+                    IPadQgisWorkspaceView(viewModel: viewModel, map: map, isDark: effectiveIsDark)
+                } else {
+                    MapViewerView(viewModel: viewModel, map: map, isDark: effectiveIsDark)
+                }
             } else {
                 MapLibraryView(viewModel: viewModel, isDark: effectiveIsDark)
             }

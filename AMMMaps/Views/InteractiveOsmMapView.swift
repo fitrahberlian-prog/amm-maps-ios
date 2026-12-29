@@ -17,11 +17,18 @@ struct InteractiveOsmMapView: View {
     let zoomCommand: MapZoomCommand?
     let isDark: Bool
 
+    var digitizedFeatures: [DigitizedFeature] = []
+    var showDigitizedFeatures: Bool = true
+    var digitizeDraftVertices: [GeoPoint] = []
+
     let onCrosshairChanged: (GeoPoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
     let onKmlFeatureTapped: (KmlFeature) -> Void
     let onLongPressGeo: (GeoPoint) -> Void
     let onMeasureTapGeo: (GeoPoint) -> Void
+    var onDigitizeTapGeo: ((GeoPoint) -> Void)? = nil
+    var onDigitizedFeatureTapped: ((DigitizedFeature) -> Void)? = nil
+    var onZoomChanged: ((Double) -> Void)? = nil
 
     @ObservedObject private var tileManager = OsmTileManager.shared
 
@@ -204,6 +211,14 @@ struct InteractiveOsmMapView: View {
 
         drawVectorLayers(context: &context, size: size)
 
+        if showDigitizedFeatures && !digitizedFeatures.isEmpty {
+            drawDigitizedFeatures(context: &context, size: size)
+        }
+
+        if !digitizeDraftVertices.isEmpty {
+            drawDigitizeDraft(context: &context, size: size)
+        }
+
         if !measurePoints.isEmpty {
             drawMeasureOverlay(context: &context, size: size)
         }
@@ -365,6 +380,103 @@ struct InteractiveOsmMapView: View {
         context.stroke(cross, with: .color(AMMTheme.stakeoutOrange), lineWidth: 2)
     }
 
+    private func drawDigitizedFeatures(context: inout GraphicsContext, size: CGSize) {
+        for feat in digitizedFeatures {
+            let pts = feat.coordinates.map { geoToScreen($0, size: size) }
+            guard !pts.isEmpty else { continue }
+            let strokeColor = Color(hexString: feat.strokeColorHex)
+            let fillColor = Color(hexString: feat.fillColorHex).opacity(feat.fillOpacity)
+            let lw = CGFloat(max(1.5, min(feat.lineWidth, 8.0)))
+
+            switch feat.geometryType {
+            case .polygon:
+                if pts.count >= 3 {
+                    var path = Path()
+                    path.move(to: pts[0])
+                    for p in pts.dropFirst() { path.addLine(to: p) }
+                    path.closeSubpath()
+                    context.fill(path, with: .color(fillColor))
+                    context.stroke(path, with: .color(strokeColor), lineWidth: lw)
+
+                    let cx = pts.map(\.x).reduce(0, +) / CGFloat(pts.count)
+                    let cy = pts.map(\.y).reduce(0, +) / CGFloat(pts.count)
+                    drawDigitizedLabel(context: &context, text: feat.title, at: CGPoint(x: cx, y: cy), accent: strokeColor)
+                }
+            case .polyline:
+                if pts.count >= 2 {
+                    var path = Path()
+                    path.move(to: pts[0])
+                    for p in pts.dropFirst() { path.addLine(to: p) }
+                    context.stroke(path, with: .color(strokeColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+                    for p in [pts.first!, pts.last!] {
+                        let dot = Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8))
+                        context.fill(dot, with: .color(strokeColor))
+                        context.stroke(dot, with: .color(.white), lineWidth: 1.5)
+                    }
+                    let mid = pts[pts.count / 2]
+                    drawDigitizedLabel(context: &context, text: feat.title, at: CGPoint(x: mid.x, y: mid.y - 12), accent: strokeColor)
+                }
+            case .point:
+                let sp = pts[0]
+                var diamond = Path()
+                diamond.move(to: CGPoint(x: sp.x, y: sp.y - 9))
+                diamond.addLine(to: CGPoint(x: sp.x + 9, y: sp.y))
+                diamond.addLine(to: CGPoint(x: sp.x, y: sp.y + 9))
+                diamond.addLine(to: CGPoint(x: sp.x - 9, y: sp.y))
+                diamond.closeSubpath()
+                context.fill(diamond, with: .color(strokeColor))
+                context.stroke(diamond, with: .color(.white), lineWidth: 2)
+                drawDigitizedLabel(context: &context, text: feat.title, at: CGPoint(x: sp.x, y: sp.y + 18), accent: strokeColor)
+            }
+        }
+    }
+
+    private func drawDigitizedLabel(context: inout GraphicsContext, text: String, at point: CGPoint, accent: Color) {
+        guard !text.isEmpty else { return }
+        let labelText = Text(text)
+            .font(.system(size: 10.5, weight: .bold))
+            .foregroundColor(.white)
+        let resolved = context.resolve(labelText)
+        let tSize = resolved.measure(in: CGSize(width: 160, height: 20))
+        let pillRect = CGRect(
+            x: point.x - tSize.width / 2 - 6,
+            y: point.y - tSize.height / 2 - 2,
+            width: tSize.width + 12,
+            height: tSize.height + 4
+        )
+        context.fill(Path(roundedRect: pillRect, cornerRadius: 5), with: .color(Color(hex: 0x0F172A, alpha: 0.82)))
+        context.stroke(Path(roundedRect: pillRect, cornerRadius: 5), with: .color(accent.opacity(0.9)), lineWidth: 1)
+        context.draw(resolved, at: point, anchor: .center)
+    }
+
+    private func drawDigitizeDraft(context: inout GraphicsContext, size: CGSize) {
+        let pts = digitizeDraftVertices.map { geoToScreen($0, size: size) }
+        guard !pts.isEmpty else { return }
+        let activeColor = Color(hex: 0x10B981)
+
+        if toolMode == .digitizePolygon && pts.count >= 3 {
+            var poly = Path()
+            poly.move(to: pts[0])
+            for p in pts.dropFirst() { poly.addLine(to: p) }
+            poly.closeSubpath()
+            context.fill(poly, with: .color(activeColor.opacity(0.22)))
+            context.stroke(poly, with: .color(activeColor), style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
+        } else if pts.count >= 2 {
+            var line = Path()
+            line.move(to: pts[0])
+            for p in pts.dropFirst() { line.addLine(to: p) }
+            context.stroke(line, with: .color(activeColor), style: StrokeStyle(lineWidth: 2.8, dash: [6, 4]))
+        }
+
+        for (idx, p) in pts.enumerated() {
+            let dot = Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
+            context.fill(dot, with: .color(idx == 0 ? Color(hex: 0xF59E0B) : activeColor))
+            context.stroke(dot, with: .color(.white), lineWidth: 2)
+            let num = Text("\(idx + 1)").font(.system(size: 8.5, weight: .bold)).foregroundColor(.white)
+            context.draw(num, at: p, anchor: .center)
+        }
+    }
+
     private func drawMeasureOverlay(context: inout GraphicsContext, size: CGSize) {
         let pts = measurePoints.map { geoToScreen($0, size: size) }
         if pts.count >= 2 {
@@ -383,14 +495,15 @@ struct InteractiveOsmMapView: View {
     private func drawCrosshair(context: inout GraphicsContext, size: CGSize) {
         let cx = size.width / 2.0
         let cy = size.height / 2.0
+        let col = toolMode.isDigitizing ? Color(hex: 0x10B981) : AMMTheme.amberAccent
         var p = Path()
         p.move(to: CGPoint(x: cx - 22, y: cy))
         p.addLine(to: CGPoint(x: cx + 22, y: cy))
         p.move(to: CGPoint(x: cx, y: cy - 22))
         p.addLine(to: CGPoint(x: cx, y: cy + 22))
-        context.stroke(p, with: .color(AMMTheme.amberAccent), lineWidth: 2.2)
+        context.stroke(p, with: .color(col), lineWidth: 2.2)
         let ring = Path(ellipseIn: CGRect(x: cx - 10, y: cy - 10, width: 20, height: 20))
-        context.stroke(ring, with: .color(AMMTheme.amberAccent), lineWidth: 2)
+        context.stroke(ring, with: .color(col), lineWidth: 2)
     }
 
     // MARK: - Gestures
@@ -423,6 +536,7 @@ struct InteractiveOsmMapView: View {
                 let baseZ = pinchStartZoom ?? zoom
                 let delta = log2(max(Double(mag), 0.1))
                 zoom = min(max(baseZ + delta, minZoom), Double(basemapStyle.maxZoom))
+                onZoomChanged?(zoom)
             }
             .onEnded { _ in
                 pinchStartZoom = nil
@@ -432,10 +546,12 @@ struct InteractiveOsmMapView: View {
     private var doubleTapGesture: some Gesture {
         SpatialTapGesture(count: 2)
             .onEnded { value in
+                if toolMode.isDigitizing { return }
                 let tapGeo = screenToGeo(value.location, size: canvasSize)
                 centerLat = tapGeo.latitude
                 centerLon = tapGeo.longitude
                 zoom = min(zoom + 1.2, Double(basemapStyle.maxZoom))
+                onZoomChanged?(zoom)
                 onCrosshairChanged(tapGeo)
             }
     }
@@ -446,6 +562,10 @@ struct InteractiveOsmMapView: View {
                 let tapGeo = screenToGeo(value.location, size: canvasSize)
                 if toolMode == .measureDistance {
                     onMeasureTapGeo(tapGeo)
+                    return
+                }
+                if toolMode.isDigitizing {
+                    onDigitizeTapGeo?(tapGeo)
                     return
                 }
                 if toolMode != .normal { return }
@@ -465,6 +585,25 @@ struct InteractiveOsmMapView: View {
                 if let hit = bestPm {
                     onPlacemarkTapped(hit)
                     return
+                }
+
+                // Hit-test QGIS digitized features
+                if showDigitizedFeatures {
+                    for feat in digitizedFeatures {
+                        let pts = feat.coordinates.map { geoToScreen($0, size: canvasSize) }
+                        if pts.contains(where: { hypot($0.x - value.location.x, $0.y - value.location.y) < 26.0 }) {
+                            onDigitizedFeatureTapped?(feat)
+                            return
+                        }
+                        if feat.geometryType == .polygon && pts.count >= 3 {
+                            let cx = pts.map(\.x).reduce(0, +) / CGFloat(pts.count)
+                            let cy = pts.map(\.y).reduce(0, +) / CGFloat(pts.count)
+                            if hypot(cx - value.location.x, cy - value.location.y) < 32.0 {
+                                onDigitizedFeatureTapped?(feat)
+                                return
+                            }
+                        }
+                    }
                 }
 
                 for layer in kmlLayers where layer.isVisible {

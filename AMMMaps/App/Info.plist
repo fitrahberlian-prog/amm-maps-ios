@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.0.0</string>
+	<string>4.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>300</string>
+	<string>400</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>whatsapp</string>
@@ -31,10 +31,15 @@
 	<true/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.geofield.maps.viewMap</string>
+		<string>com.geofield.maps.digitize</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
-		<false/>
+		<true/>
 	</dict>
 	<key>UILaunchScreen</key>
 	<dict>
@@ -47,6 +52,13 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>AMM Maps membutuhkan akses GPS untuk menampilkan posisi lapangan, menghitung koordinat UTM Indonesia, dan navigasi Stakeout XY.</string>
 	<key>NSCameraUsageDescription</key>
@@ -54,7 +66,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>AMM Maps membutuhkan akses galeri untuk melampirkan foto lapangan pada titik survei dan mengekspornya ke KMZ.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>AMM Maps menggunakan sensor barometer iPhone untuk kalibrasi elevasi (mdpl) yang lebih presisi bersama GPS.</string>
+	<string>AMM Maps menggunakan sensor barometer perangkat untuk kalibrasi elevasi (mdpl) yang lebih presisi bersama GPS.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -69,35 +81,35 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>KMZ Archive</string>
+			<string>GeoTIFF Raster Map</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.tiff</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>GIS Vector &amp; Mining Data</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>com.google.earth.kmz</string>
 				<string>com.geofield.maps.kmz</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>KML Document</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
 				<string>com.google.earth.kml</string>
 				<string>com.geofield.maps.kml</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>AutoCAD DXF Drawing</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
 				<string>com.autodesk.dxf</string>
 				<string>com.geofield.maps.dxf</string>
+				<string>com.geofield.maps.gpkg</string>
+				<string>com.geofield.maps.shp</string>
+				<string>com.geofield.maps.vulcan00t</string>
+				<string>com.geofield.maps.ecw</string>
+				<string>com.geofield.maps.ammproj</string>
+				<string>public.comma-separated-values-text</string>
+				<string>public.json</string>
+				<string>public.zip-archive</string>
 			</array>
 		</dict>
 	</array>
@@ -118,10 +130,6 @@
 				<array>
 					<string>kmz</string>
 				</array>
-				<key>public.mime-type</key>
-				<array>
-					<string>application/vnd.google-earth.kmz</string>
-				</array>
 			</dict>
 		</dict>
 		<dict>
@@ -139,10 +147,6 @@
 				<array>
 					<string>kml</string>
 				</array>
-				<key>public.mime-type</key>
-				<array>
-					<string>application/vnd.google-earth.kml+xml</string>
-				</array>
 			</dict>
 		</dict>
 		<dict>
@@ -159,6 +163,91 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>dxf</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.gpkg</string>
+			<key>UTTypeDescription</key>
+			<string>OGC GeoPackage Database (GPKG)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>gpkg</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.shp</string>
+			<key>UTTypeDescription</key>
+			<string>ESRI Shapefile (SHP)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>shp</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.vulcan00t</string>
+			<key>UTTypeDescription</key>
+			<string>Maptek Vulcan Triangulation (00T)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>00t</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.ecw</string>
+			<key>UTTypeDescription</key>
+			<string>ERDAS Enhanced Compression Wavelet (ECW)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ecw</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.geofield.maps.ammproj</string>
+			<key>UTTypeDescription</key>
+			<string>AMM Maps Continuity Session Package</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ammproj</string>
 				</array>
 			</dict>
 		</dict>

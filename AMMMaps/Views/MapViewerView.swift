@@ -29,13 +29,15 @@ struct MapViewerView: View {
     @State private var showThemeSheet = false
     @State private var showCompassSheet = false
     @State private var showLocationSourceSheet = false
+    @State private var showHandoffSheet = false
+    @State private var showHandoffImportPicker = false
     @State private var dismissedCompassAlert = false
     @State private var zoomCommand: MapZoomCommand? = nil
     @State private var latestCrosshairPagePoint = PagePoint(x: 0.5, y: 0.5)
 
     var body: some View {
         ZStack {
-            // Interactive Map Canvas (GeoPDF or OSM)
+            // Interactive Map Canvas (GeoPDF / GeoTIFF or OSM)
             if map.isOsmMap {
                 InteractiveOsmMapView(
                     map: map,
@@ -50,8 +52,12 @@ struct MapViewerView: View {
                     jumpRequest: viewModel.osmJump,
                     zoomCommand: zoomCommand,
                     isDark: isDark,
+                    digitizedFeatures: viewModel.digitizedFeatures,
+                    showDigitizedFeatures: viewModel.showDigitizedFeatures,
+                    digitizeDraftVertices: viewModel.digitizeDraftVertices,
                     onCrosshairChanged: { geo in
                         viewModel.crosshairGeo = geo
+                        viewModel.scheduleHandoffBroadcast()
                     },
                     onPlacemarkTapped: { pm in
                         viewModel.selectedPlacemark = pm
@@ -64,6 +70,16 @@ struct MapViewerView: View {
                     },
                     onMeasureTapGeo: { geo in
                         viewModel.measurePoints.append(geo)
+                    },
+                    onDigitizeTapGeo: { geo in
+                        viewModel.appendDigitizeVertex(geo)
+                    },
+                    onDigitizedFeatureTapped: { feat in
+                        viewModel.selectedDigitizedFeature = feat
+                    },
+                    onZoomChanged: { z in
+                        viewModel.currentZoomLevel = z
+                        viewModel.scheduleHandoffBroadcast()
                     }
                 )
                 .ignoresSafeArea()
@@ -80,9 +96,14 @@ struct MapViewerView: View {
                     cameraJump: viewModel.cameraJump,
                     zoomCommand: zoomCommand,
                     isDark: isDark,
+                    digitizedFeatures: viewModel.digitizedFeatures,
+                    showDigitizedFeatures: viewModel.showDigitizedFeatures,
+                    digitizeDraftVertices: viewModel.digitizeDraftVertices,
+                    rasterOpacity: viewModel.rasterOpacity,
                     onCrosshairChanged: { geo, pp in
                         viewModel.crosshairGeo = geo
                         latestCrosshairPagePoint = pp
+                        viewModel.scheduleHandoffBroadcast()
                     },
                     onPlacemarkTapped: { pm in
                         viewModel.selectedPlacemark = pm
@@ -98,6 +119,16 @@ struct MapViewerView: View {
                     },
                     onCalibrateTap: { pp in
                         viewModel.recordCalibrationPagePoint(pp)
+                    },
+                    onDigitizeTapGeo: { geo in
+                        viewModel.appendDigitizeVertex(geo)
+                    },
+                    onDigitizedFeatureTapped: { feat in
+                        viewModel.selectedDigitizedFeature = feat
+                    },
+                    onZoomChanged: { z in
+                        viewModel.currentZoomLevel = z
+                        viewModel.scheduleHandoffBroadcast()
                     }
                 )
                 .ignoresSafeArea()
@@ -171,6 +202,47 @@ struct MapViewerView: View {
                 }
             )
             .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $viewModel.pendingProGisUtmImport) { pending in
+            IndonesiaUtmZonePickerSheet(
+                selectedZone: viewModel.effectiveUtmZone(for: nil),
+                isDark: isDark,
+                title: "Zona UTM untuk \(pending.format.rawValue)",
+                subtitle: pending.reasonHint,
+                allowAuto: false,
+                onSelect: { viewModel.confirmPendingProGisUtmZone($0) },
+                onCancel: { viewModel.cancelPendingProGisUtmImport() }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $viewModel.editingDigitizedDraft) { draft in
+            DigitizedFeatureEditorSheet(
+                initialDraft: draft,
+                isDark: isDark,
+                onSave: { viewModel.saveDigitizedDraft($0) },
+                onCancel: { viewModel.editingDigitizedDraft = nil }
+            )
+        }
+        .sheet(item: $viewModel.selectedDigitizedFeature) { feat in
+            DigitizedFeatureDetailSheet(
+                feature: feat,
+                utmZone: viewModel.selectedUtmZone,
+                isDark: isDark,
+                onFocus: { viewModel.focusOnDigitizedFeature(feat) },
+                onEdit: { viewModel.beginEditDigitizedFeature(feat) },
+                onDelete: { viewModel.deleteDigitizedFeature(feat) }
+            )
+        }
+        .sheet(isPresented: $showHandoffSheet) {
+            ContinuityHandoffSheet(viewModel: viewModel, isDark: isDark) {
+                showHandoffImportPicker = true
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showHandoffImportPicker) {
+            DocumentFilePicker(mode: .handoffSession) { url in
+                viewModel.importHandoffSessionPackage(from: url)
+            }
         }
         .sheet(isPresented: $showElevationSheet) {
             ElevationCalibrationSheet(viewModel: viewModel, isDark: isDark)
@@ -375,6 +447,12 @@ struct MapViewerView: View {
                         showLocationSourceSheet = true
                     } label: {
                         Label("Sumber Lokasi (GPS HP)", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+
+                    Button {
+                        showHandoffSheet = true
+                    } label: {
+                        Label("Continuity Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")
                     }
 
                     if map.isOsmMap {
@@ -858,6 +936,46 @@ struct MapViewerView: View {
                 }
                 .font(.caption.weight(.bold))
                 .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.red.opacity(0.75))
+                .foregroundColor(.white)
+                .clipShape(Capsule())
+
+            case .digitizePoint, .digitizeLine, .digitizePolygon:
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(viewModel.toolMode == .digitizePolygon ? "Digitasi Poligon" : (viewModel.toolMode == .digitizeLine ? "Digitasi Garis" : "Digitasi Titik"))
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                    Text("\(viewModel.digitizeDraftVertices.count) vertex • Ketuk peta untuk menambah")
+                        .font(.caption2)
+                        .foregroundColor(Color(hex: 0xA7F3D0))
+                }
+                Spacer()
+                if !viewModel.digitizeDraftVertices.isEmpty {
+                    Button {
+                        viewModel.undoDigitizeVertex()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward.circle.fill")
+                            .font(.title3)
+                            .foregroundColor(.white)
+                    }
+                }
+                if viewModel.toolMode != .digitizePoint {
+                    Button("Simpan") {
+                        viewModel.finishDigitizingToEditor()
+                    }
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: 0x10B981))
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+                }
+                Button("Batal") {
+                    viewModel.cancelDigitizing()
+                }
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(Color.red.opacity(0.75))
                 .foregroundColor(.white)
