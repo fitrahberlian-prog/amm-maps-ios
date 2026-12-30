@@ -62,7 +62,7 @@ enum HazardZoneKind: String, CaseIterable, Identifiable, Codable {
     var label: String { rawValue }
 }
 
-struct HazardZone: Identifiable, Equatable {
+struct HazardZone: Identifiable, Equatable, Codable {
     var id: String = UUID().uuidString
     var name: String
     var kind: HazardZoneKind = .crackedSlope
