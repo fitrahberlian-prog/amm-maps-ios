@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Split-Pane GIS Workspace for iPadOS (AMM Maps v5.1 — Landscape).
 /// Features: Top Ribbon, collapsible Left Layer Tree / Placemarks / Digitizing drawer,
@@ -38,6 +39,9 @@ struct IPadQgisWorkspaceView: View {
     @State private var showGeofenceSheet = false
     @State private var showAreaTonnageSheet = false
     @State private var showSplitCompareSheet = false
+    @State private var showSuperToolbox = false
+    @State private var activeV6Action: IPadSuperToolboxAction? = nil
+    @State private var showPointCloudPicker = false
     @State private var dismissedCompassAlert = false
 
     @State private var zoomCommand: MapZoomCommand? = nil
@@ -55,6 +59,12 @@ struct IPadQgisWorkspaceView: View {
                 onImportVector: { showVectorPicker = true },
                 onImportRaster: { showRasterPicker = true },
                 onOpenQgisProject: { showQgisProjectPicker = true },
+                onImportPointCloud: { showPointCloudPicker = true },
+                onOpenSuperToolbox: { showSuperToolbox = true },
+                onOpenQgisPlugins: { activeV6Action = .qgisPluginManager },
+                onOpenCadEditor: { activeV6Action = .cadMiniEditor },
+                onOpenSmartPaste: { activeV6Action = .smartCoordPaste },
+                onOpenWorkspaceFolder: { activeV6Action = .workspaceFolderManager },
                 onOpenTerrainAnalysis: { showTerrainSheet = true },
                 onOpenCrossSection: { showCrossSectionSheet = true },
                 onOpenCutFill: { showCutFillSheet = true },
@@ -74,6 +84,7 @@ struct IPadQgisWorkspaceView: View {
                 onOpenMapInfo: { showMapInfoSheet = true },
                 onOpenAbout: { showAboutSheet = true }
             )
+            .zIndex(50)
 
             HStack(spacing: 0) {
                 if showLeftDrawer {
@@ -156,6 +167,21 @@ struct IPadQgisWorkspaceView: View {
             showArStakeoutSheet: $showArStakeoutSheet,
             showLidarSheet: $showLidarSheet,
             showGeofenceSheet: $showGeofenceSheet
+        ))
+        .modifier(IPadV6SuperStudioSheetsModifier(
+            viewModel: viewModel,
+            isDark: isDark,
+            showSuperToolbox: $showSuperToolbox,
+            activeV6Action: $activeV6Action,
+            showPointCloudPicker: $showPointCloudPicker,
+            showExportSheet: $showExportSheet,
+            showCrossSectionSheet: $showCrossSectionSheet,
+            showCutFillSheet: $showCutFillSheet,
+            showAreaTonnageSheet: $showAreaTonnageSheet,
+            showSplitCompareSheet: $showSplitCompareSheet,
+            showDrillholeSheet: $showDrillholeSheet,
+            showArStakeoutSheet: $showArStakeoutSheet,
+            showLidarSheet: $showLidarSheet
         ))
     }
 
@@ -603,6 +629,12 @@ private struct IPadQgisTopRibbon: View {
     let onImportVector: () -> Void
     let onImportRaster: () -> Void
     let onOpenQgisProject: () -> Void
+    let onImportPointCloud: () -> Void
+    let onOpenSuperToolbox: () -> Void
+    let onOpenQgisPlugins: () -> Void
+    let onOpenCadEditor: () -> Void
+    let onOpenSmartPaste: () -> Void
+    let onOpenWorkspaceFolder: () -> Void
     let onOpenTerrainAnalysis: () -> Void
     let onOpenCrossSection: () -> Void
     let onOpenCutFill: () -> Void
@@ -673,7 +705,7 @@ private struct IPadQgisTopRibbon: View {
                     .foregroundColor(Color(hex: 0xA7F3D0))
                     .lineLimit(1)
             }
-            .frame(maxWidth: 185, alignment: .leading)
+            .frame(maxWidth: 165, alignment: .leading)
         }
     }
 
@@ -685,45 +717,65 @@ private struct IPadQgisTopRibbon: View {
 
     private var digitizeToolGroup: some View {
         HStack(spacing: 6) {
-            ribbonIconBtn(
-                icon: "mappin.and.ellipse",
-                tooltip: "Digitasi Titik",
-                active: viewModel.toolMode == .digitizePoint
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "dig_pt", title: "Digitasi Titik", category: "Digitasi QGIS",
+                    icon: "mappin.and.ellipse", accentHex: 0x10B981,
+                    shortFunction: "Buat titik vektor baru dengan crosshair presisi di atas peta.",
+                    outputLabel: "Titik Vektor GIS", previewKind: .digitizePoint
+                ),
+                isActive: viewModel.toolMode == .digitizePoint
             ) {
                 if viewModel.toolMode == .digitizePoint { viewModel.cancelDigitizing() }
                 else { viewModel.startDigitize(.point) }
             }
 
-            ribbonIconBtn(
-                icon: "scribble.variable",
-                tooltip: "Digitasi Garis",
-                active: viewModel.toolMode == .digitizeLine
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "dig_ln", title: "Digitasi Garis", category: "Digitasi QGIS",
+                    icon: "scribble.variable", accentHex: 0x0EA5E9,
+                    shortFunction: "Gambar polyline jalan tambang, crest, toe, atau garis penampang.",
+                    outputLabel: "Polyline + Panjang (m)", previewKind: .offsetBuffer
+                ),
+                isActive: viewModel.toolMode == .digitizeLine
             ) {
                 if viewModel.toolMode == .digitizeLine { viewModel.cancelDigitizing() }
                 else { viewModel.startDigitize(.polyline) }
             }
 
-            ribbonIconBtn(
-                icon: "hexagon",
-                tooltip: "Digitasi Poligon",
-                active: viewModel.toolMode == .digitizePolygon
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "dig_poly", title: "Digitasi Poligon", category: "Digitasi QGIS",
+                    icon: "hexagon", accentHex: 0xF59E0B,
+                    shortFunction: "Gambar poligon blok ore, pit, atau stockpile + hitung luas m²/Ha otomatis.",
+                    outputLabel: "Poligon Blok + Luas", previewKind: .oreBlockSummary
+                ),
+                isActive: viewModel.toolMode == .digitizePolygon
             ) {
                 if viewModel.toolMode == .digitizePolygon { viewModel.cancelDigitizing() }
                 else { viewModel.startDigitize(.polygon) }
             }
 
-            ribbonIconBtn(
-                icon: "plus.circle",
-                tooltip: "Tambah Pin",
-                active: viewModel.toolMode == .dropPinCrosshair
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "add_pin", title: "Tambah Pin Survei", category: "Lapangan",
+                    icon: "plus.circle", accentHex: 0x22C55E,
+                    shortFunction: "Catat titik survei (Grade SAP/LG, Assay, Foto Watermark PT AMM).",
+                    outputLabel: "Pin Avenza + Foto", previewKind: .addPin
+                ),
+                isActive: viewModel.toolMode == .dropPinCrosshair
             ) {
                 viewModel.toolMode = (viewModel.toolMode == .dropPinCrosshair) ? .normal : .dropPinCrosshair
             }
 
-            ribbonIconBtn(
-                icon: "ruler",
-                tooltip: "Ukur Jarak",
-                active: viewModel.toolMode == .measureDistance
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "meas", title: "Ukur Jarak & Luas", category: "Survei",
+                    icon: "ruler", accentHex: 0x38BDF8,
+                    shortFunction: "Ukur jarak antar titik, azimuth, dan profil garis langsung di kanvas.",
+                    outputLabel: "Jarak Meter & Azimuth", previewKind: .measureDistance
+                ),
+                isActive: viewModel.toolMode == .measureDistance
             ) {
                 if viewModel.toolMode == .measureDistance {
                     viewModel.toolMode = .normal
@@ -734,11 +786,14 @@ private struct IPadQgisTopRibbon: View {
                 }
             }
 
-            ribbonIconBtn(
-                icon: "scope",
-                tooltip: "Stakeout",
-                active: viewModel.stakeoutTarget != nil,
-                activeColor: AMMTheme.stakeoutOrange
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "stake", title: "Stakeout XY", category: "Navigasi",
+                    icon: "scope", accentHex: 0xEA580C,
+                    shortFunction: "Cari koordinat target UTM/DD/DMS real-time dengan kompas & Dynamic Island.",
+                    outputLabel: "Arah & ΔE/ΔN Target", previewKind: .stakeout
+                ),
+                isActive: viewModel.stakeoutTarget != nil
             ) {
                 onOpenStakeout()
             }
@@ -750,6 +805,9 @@ private struct IPadQgisTopRibbon: View {
             Menu {
                 Button(action: onImportVector) {
                     Label("Impor Vektor & 3D (00T, BMF, STR, DTM, MDL, GPKG, SHP, CSV, DXF, KMZ)", systemImage: "cube.transparent")
+                }
+                Button(action: onImportPointCloud) {
+                    Label("Impor Point Cloud Drone (.LAS / .XYZ / .PTS / .ASC)", systemImage: "cloud.fill")
                 }
                 Button(action: onImportRaster) {
                     Label("Buka Raster (GeoTIFF, ECW, GeoPDF)", systemImage: "photo.on.rectangle.angled")
@@ -764,77 +822,88 @@ private struct IPadQgisTopRibbon: View {
                     .foregroundColor(.white)
                     .frame(width: 34, height: 34)
                     .background(Color(hex: 0x059669))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .help("Impor Data")
+            .help("Impor Data GIS, 3D & Point Cloud")
 
-            Menu {
-                Button(action: onOpenCrossSection) {
-                    Label("Cross-Section", systemImage: "waveform.path.ecg")
-                }
-                Button(action: onOpenCutFill) {
-                    Label("Volume Cut & Fill", systemImage: "scalemass.fill")
-                }
-                Button(action: onOpenAreaTonnage) {
-                    Label("Luas & Tonase Ore (BCM / MT)", systemImage: "hexagon.fill")
-                }
-                Button(action: onOpenSplitCompare) {
-                    Label("Split-Screen Before / After", systemImage: "rectangle.split.2x1")
-                }
-                Button(action: onOpenDrillhole) {
-                    Label("3D Drillhole", systemImage: "cylinder.split.1x2.fill")
-                }
-                Divider()
-                Button {
-                    viewModel.toggleVertexSnapping()
-                } label: {
-                    Label(viewModel.vertexSnappingEnabled ? "Snapping: Aktif (Mouse)" : "Snapping (Mouse)",
-                          systemImage: "magnet")
-                }
-                Button {
-                    viewModel.toggleFreehandSketch()
-                } label: {
-                    Label(viewModel.freehandSketchEnabled ? "Sketsa Freehand: Aktif (Pencil)" : "Sketsa Freehand (Pencil)",
-                          systemImage: "pencil.tip.crop.circle")
-                }
-                Divider()
-                Button(action: onOpenArStakeout) {
-                    Label("AR Stakeout", systemImage: "arkit")
-                }
-                if AMMDeviceCapabilities.supportsLidar {
-                    Button(action: onOpenLidar) {
-                        Label("3D Scanner LiDAR (3D + Vol + GeoTIFF)", systemImage: "cube.transparent")
-                    }
-                }
-            } label: {
-                Image(systemName: "wrench.and.screwdriver.fill")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color(hex: 0x7C3AED))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-            .help("Toolbox Analisis")
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "super_toolbox", title: "Toolbox GIS & Tambang", category: "Vulcan + QGIS",
+                    icon: "wrench.and.screwdriver.fill", accentHex: 0x7C3AED,
+                    shortFunction: "25+ tools lengkap: Blast Pattern, Pit Shell 3D, Haul Road, TIN, Block Model, Brunton, TARP, EOM, CAD.",
+                    outputLabel: "Semua Modul Tambang & GIS", previewKind: .pitBenchShell
+                ),
+                isActive: false,
+                action: onOpenSuperToolbox
+            )
+
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "qgis_plugins", title: "QGIS Plugin Manager", category: "QGIS Plugins",
+                    icon: "puzzlepiece.extension.fill", accentHex: 0x16A34A,
+                    shortFunction: "Jelajahi plugins.qgis.org, instal file plugin .zip, jalankan 16+ algoritma & skrip JS.",
+                    outputLabel: "Plugin & Processing QGIS", previewKind: .qgisPlugins
+                ),
+                isActive: false,
+                action: onOpenQgisPlugins
+            )
+
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "cad_edit", title: "CAD Editor & Offset", category: "Survey & CAD",
+                    icon: "scissors", accentHex: 0x0284C7,
+                    shortFunction: "Offset sejajar, Buffer radius meter, Split poligon jadi 2, Merge poligon & Simplify.",
+                    outputLabel: "Geometri CAD Baru", previewKind: .cadEditor
+                ),
+                isActive: false,
+                action: onOpenCadEditor
+            )
+
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "smart_paste", title: "Smart Paste Koordinat", category: "Lapangan",
+                    icon: "doc.on.clipboard.fill", accentHex: 0x0EA5E9,
+                    shortFunction: "Tempel koordinat UTM/DD/DMS dari WhatsApp → langsung lompat ke lokasi atau Stakeout.",
+                    outputLabel: "Fokus / Stakeout Instan", previewKind: .stakeout
+                ),
+                isActive: false,
+                action: onOpenSmartPaste
+            )
+
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "workspace_folder", title: "Folder & Ganti Peta", category: "Proyek",
+                    icon: "folder.fill", accentHex: 0x3B82F6,
+                    shortFunction: "Kelompokkan peta per Pit/Blok & pindah peta cepat tanpa keluar ke beranda.",
+                    outputLabel: "Pindah Peta Cepat", previewKind: .workspaceFolder
+                ),
+                isActive: false,
+                action: onOpenWorkspaceFolder
+            )
 
             if map.isRasterTiff {
-                ribbonIconBtn(
-                    icon: "mountain.2.fill",
-                    tooltip: "Terrain",
-                    active: viewModel.showHillshade,
-                    activeColor: Color(hex: 0xB45309),
+                VulcanHoverIconButton(
+                    info: VulcanToolInfo(
+                        id: "terrain", title: "Analisis Terrain", category: "GeoTIFF DEM",
+                        icon: "mountain.2.fill", accentHex: 0xB45309,
+                        shortFunction: "Render Hillshade 3D & ekstrak garis kontur otomatis dari raster DEM GeoTIFF.",
+                        outputLabel: "Hillshade + Kontur", previewKind: .terrainAnalysis
+                    ),
+                    isActive: viewModel.showHillshade,
                     action: onOpenTerrainAnalysis
                 )
             }
 
-            Button(action: onOpenExport) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-            .help("Ekspor")
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
+                    id: "export", title: "Ekspor CAD & GIS", category: "Ekspor",
+                    icon: "square.and.arrow.up", accentHex: 0x059669,
+                    shortFunction: "Ekspor ke KMZ Avenza, AutoCAD DXF (UTM), ESRI Shapefile (.zip), GeoJSON, CSV & .ammpack.",
+                    outputLabel: "DXF / SHP / KMZ / AMMPACK", previewKind: .exportCadGis
+                ),
+                isActive: false,
+                action: onOpenExport
+            )
         }
     }
 
@@ -861,6 +930,22 @@ private struct IPadQgisTopRibbon: View {
                 }
                 Button(action: onOpenGeofence) {
                     Label("Tambah Radius Tidak Aman", systemImage: "exclamationmark.triangle.fill")
+                }
+                Divider()
+                Button {
+                    viewModel.toggleVertexSnapping()
+                } label: {
+                    Label(viewModel.vertexSnappingEnabled ? "Snapping: Aktif (Mouse)" : "Snapping (Mouse)", systemImage: "magnet")
+                }
+                Button {
+                    viewModel.toggleFreehandSketch()
+                } label: {
+                    Label(viewModel.freehandSketchEnabled ? "Sketsa Freehand: Aktif (Pencil)" : "Sketsa Freehand (Pencil)", systemImage: "pencil.tip.crop.circle")
+                }
+                if AMMDeviceCapabilities.supportsLidar {
+                    Button(action: onOpenLidar) {
+                        Label("3D Scanner LiDAR", systemImage: "cube.transparent")
+                    }
                 }
                 Divider()
                 Button(action: onOpenQgisProject) {
@@ -2084,9 +2169,12 @@ private struct IPadQgisSheetsModifier: ViewModifier {
                 ) { format, dest in
                     switch format {
                     case .kmz: viewModel.exportKmz(destination: dest)
+                    case .dxf: viewModel.exportActiveMapToDxf(destination: dest)
+                    case .shapefile: viewModel.exportActiveMapToShapefileZip(destination: dest)
                     case .kml: viewModel.exportKml(destination: dest)
                     case .geoJson: viewModel.exportGeoJson(destination: dest)
                     case .csv: viewModel.exportCsvPoints(destination: dest)
+                    case .ammPack: viewModel.exportActiveMapToAmmPack(destination: dest)
                     }
                 }
             }
@@ -2190,3 +2278,114 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
             }
     }
 }
+
+private struct IPadV6SuperStudioSheetsModifier: ViewModifier {
+    @ObservedObject var viewModel: MapViewModel
+    let isDark: Bool
+    @Binding var showSuperToolbox: Bool
+    @Binding var activeV6Action: IPadSuperToolboxAction?
+    @Binding var showPointCloudPicker: Bool
+    @Binding var showExportSheet: Bool
+    @Binding var showCrossSectionSheet: Bool
+    @Binding var showCutFillSheet: Bool
+    @Binding var showAreaTonnageSheet: Bool
+    @Binding var showSplitCompareSheet: Bool
+    @Binding var showDrillholeSheet: Bool
+    @Binding var showArStakeoutSheet: Bool
+    @Binding var showLidarSheet: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showSuperToolbox) {
+                IPadSuperToolboxSheet(isDark: isDark) { action in
+                    handleToolboxAction(action)
+                }
+            }
+            .sheet(item: $activeV6Action) { action in
+                v6SheetView(for: action)
+            }
+            .fileImporter(
+                isPresented: $showPointCloudPicker,
+                allowedContentTypes: [.data, .plainText, .commaSeparatedText],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    viewModel.importDronePointCloud(from: url)
+                }
+            }
+    }
+
+    private func handleToolboxAction(_ action: IPadSuperToolboxAction) {
+        switch action {
+        case .crossSection:
+            showCrossSectionSheet = true
+        case .cutFillVolume, .eomCutFillBeritaAcara:
+            showCutFillSheet = true
+        case .areaTonnage:
+            showAreaTonnageSheet = true
+        case .splitCompare:
+            showSplitCompareSheet = true
+        case .drillhole3D:
+            showDrillholeSheet = true
+        case .arStakeout:
+            showArStakeoutSheet = true
+        case .lidarScanner:
+            if AMMDeviceCapabilities.supportsLidar {
+                showLidarSheet = true
+            } else {
+                viewModel.showToast("Perangkat iPad ini tidak dilengkapi sensor LiDAR.")
+            }
+        case .dronePointCloudImport:
+            showPointCloudPicker = true
+        case .exportDxfAndShp:
+            showExportSheet = true
+        default:
+            activeV6Action = action
+        }
+    }
+
+    @ViewBuilder
+    private func v6SheetView(for action: IPadSuperToolboxAction) -> some View {
+        switch action {
+        case .qgisPluginManager:
+            QgisPluginManagerSheet(viewModel: viewModel, isDark: isDark)
+        case .gridBlastPattern:
+            GridBlastPatternSheet(viewModel: viewModel, isDark: isDark)
+        case .haulRoadGradeAndFleet:
+            HaulRoadGradeAndFleetSheet(viewModel: viewModel, isDark: isDark)
+        case .pitBenchShell:
+            PitBenchShellSheet(viewModel: viewModel, isDark: isDark)
+        case .tinSurfaceBuilder:
+            TinSurfaceAndContourSheet(viewModel: viewModel, isDark: isDark)
+        case .offsetAndBuffer, .cadMiniEditor:
+            OffsetBufferAndCadEditorSheet(viewModel: viewModel, isDark: isDark)
+        case .surveyControllerImport:
+            SurveyControllerAndSiteLocSheet(viewModel: viewModel, isDark: isDark, initialTab: 0)
+        case .siteLocalization:
+            SurveyControllerAndSiteLocSheet(viewModel: viewModel, isDark: isDark, initialTab: 1)
+        case .oreBlockSummary:
+            OreBlockAndBlockModelSlicerSheet(viewModel: viewModel, isDark: isDark, initialTab: 0)
+        case .blockModelSlicer:
+            OreBlockAndBlockModelSlicerSheet(viewModel: viewModel, isDark: isDark, initialTab: 1)
+        case .boreholeLogger:
+            BoreholeLoggerAndStripLogSheet(viewModel: viewModel, isDark: isDark)
+        case .bruntonCompass:
+            BruntonAndSlopeMonitorSheet(viewModel: viewModel, isDark: isDark, initialTab: 0)
+        case .slopeDisplacement:
+            BruntonAndSlopeMonitorSheet(viewModel: viewModel, isDark: isDark, initialTab: 1)
+        case .photoMarkup:
+            PhotoMarkupEditorSheet(viewModel: viewModel, isDark: isDark)
+        case .smartCoordPaste:
+            SmartCoordPasteSheet(viewModel: viewModel, isDark: isDark)
+        case .layerSymbology:
+            LayerSymbologyAndWorkspaceSheet(viewModel: viewModel, mode: 0, isDark: isDark)
+        case .workspaceFolderManager:
+            LayerSymbologyAndWorkspaceSheet(viewModel: viewModel, mode: 1, isDark: isDark)
+        case .projectPackageAmmPack:
+            LayerSymbologyAndWorkspaceSheet(viewModel: viewModel, mode: 2, isDark: isDark)
+        default:
+            EmptyView()
+        }
+    }
+}
+

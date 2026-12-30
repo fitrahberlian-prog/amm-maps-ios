@@ -312,6 +312,29 @@ struct CutFillVolumeSheet: View {
                                             .clipShape(RoundedRectangle(cornerRadius: 10))
                                     }
                                 }
+
+                                HStack(spacing: 10) {
+                                    Button {
+                                        exportEomPdf(res: res, baseName: meshes[min(baseIdx, meshes.count - 1)].name, compareName: meshes[min(compareIdx, meshes.count - 1)].name)
+                                    } label: {
+                                        Label("Berita Acara EOM (PDF)", systemImage: "doc.richtext.fill")
+                                            .font(.caption.weight(.bold))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 9)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(Color(hex: 0xEA580C))
+
+                                    Button {
+                                        exportEomCsv(res: res, baseName: meshes[min(baseIdx, meshes.count - 1)].name, compareName: meshes[min(compareIdx, meshes.count - 1)].name)
+                                    } label: {
+                                        Label("Ekspor CSV", systemImage: "tablecells")
+                                            .font(.caption.weight(.bold))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 9)
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
                             }
                             .padding(14)
                             .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.5))
@@ -350,6 +373,57 @@ struct CutFillVolumeSheet: View {
                 self.result = computed
                 self.isComputing = false
             }
+        }
+    }
+
+    private func exportEomPdf(res: CutFillResult, baseName: String, compareName: String) {
+        let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+        let df = DateFormatter(); df.dateFormat = "dd MMM yyyy HH:mm"
+        let nowStr = df.string(from: Date())
+        let data = renderer.pdfData { ctx in
+            ctx.beginPage()
+            let titleAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 16), .foregroundColor: UIColor.black]
+            let subAttr: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor.darkGray]
+            let boldAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 12), .foregroundColor: UIColor.black]
+
+            "BERITA ACARA PERHITUNGAN VOLUME EOM (CUT & FILL)".draw(at: CGPoint(x: 40, y: 40), withAttributes: titleAttr)
+            "PT Antareja Mahada Makmur (PT AMM) • AMM Maps iPad v6.0".draw(at: CGPoint(x: 40, y: 64), withAttributes: subAttr)
+            "Tanggal Cetak: \(nowStr)".draw(at: CGPoint(x: 40, y: 82), withAttributes: subAttr)
+            "Surface Awal (Before): \(baseName)".draw(at: CGPoint(x: 40, y: 108), withAttributes: boldAttr)
+            "Surface Akhir (After): \(compareName)".draw(at: CGPoint(x: 40, y: 126), withAttributes: boldAttr)
+
+            let rows = [
+                String(format: "Volume Cut (Galian)   : %.2f BCM", res.cutVolumeM3),
+                String(format: "Volume Fill (Timbunan): %.2f BCM", res.fillVolumeM3),
+                String(format: "Net Volume            : %.2f BCM", res.netVolumeM3),
+                String(format: "Luas Area Overlap     : %.3f Ha", res.affectedAreaHa),
+                String(format: "Maks Cut / Maks Fill  : %.2f m / %.2f m", res.maxCutDepthM, res.maxFillHeightM),
+                String(format: "Grid Resolusi         : %.1f m (%d sel)", res.gridSpacingMeters, res.sampledCellCount)
+            ]
+            var y: CGFloat = 160
+            for r in rows {
+                r.draw(at: CGPoint(x: 44, y: y), withAttributes: boldAttr)
+                y += 22
+            }
+            if let img = res.heatmapImage {
+                img.draw(in: CGRect(x: 44, y: y + 12, width: 500, height: 260))
+                y += 288
+            }
+            "Disiapkan Oleh (Surveyor)             Diperiksa Oleh (Mine Plan)            Disetujui Oleh (PJO / PM)".draw(at: CGPoint(x: 44, y: max(y + 40, 680)), withAttributes: subAttr)
+            "( ____________________ )             ( ____________________ )            ( ____________________ )".draw(at: CGPoint(x: 44, y: max(y + 100, 740)), withAttributes: subAttr)
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Berita_Acara_EOM_\(Int(Date().timeIntervalSince1970)).pdf")
+        if (try? data.write(to: url)) != nil {
+            viewModel.pendingExport = PendingExportPayload(url: url, destination: .otherPlatforms)
+        }
+    }
+
+    private func exportEomCsv(res: CutFillResult, baseName: String, compareName: String) {
+        let csv = "\u{FEFF}Parameter,Nilai,Satuan\nSurface_Before,\"\(baseName)\",-\nSurface_After,\"\(compareName)\",-\nVolume_Cut,\(String(format: "%.2f", res.cutVolumeM3)),BCM\nVolume_Fill,\(String(format: "%.2f", res.fillVolumeM3)),BCM\nNet_Volume,\(String(format: "%.2f", res.netVolumeM3)),BCM\nArea_Overlap,\(String(format: "%.4f", res.affectedAreaHa)),Ha\nMax_Cut_Depth,\(String(format: "%.2f", res.maxCutDepthM)),m\nMax_Fill_Height,\(String(format: "%.2f", res.maxFillHeightM)),m\nGrid_Spacing,\(String(format: "%.2f", res.gridSpacingMeters)),m\n"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Volume_EOM_\(Int(Date().timeIntervalSince1970)).csv")
+        if (try? csv.write(to: url, atomically: true, encoding: .utf8)) != nil {
+            viewModel.pendingExport = PendingExportPayload(url: url, destination: .otherPlatforms)
         }
     }
 

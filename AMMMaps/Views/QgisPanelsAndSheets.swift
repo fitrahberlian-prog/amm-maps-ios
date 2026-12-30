@@ -738,9 +738,24 @@ struct ContinuityHandoffSheet: View {
 
 enum ProExportFormat: String, CaseIterable {
     case kmz = "KMZ"
+    case dxf = "DXF"
+    case shapefile = "SHP.ZIP"
     case geoJson = "GeoJSON"
     case csv = "CSV UTM"
     case kml = "KML"
+    case ammPack = "AMMPACK"
+
+    var fileExtensionHint: String {
+        switch self {
+        case .kmz: return "kmz"
+        case .dxf: return "dxf (UTM)"
+        case .shapefile: return "zip (SHP+DBF+PRJ)"
+        case .geoJson: return "geojson"
+        case .csv: return "csv"
+        case .kml: return "kml"
+        case .ammPack: return "ammpack"
+        }
+    }
 }
 
 struct ProExportOptionsSheet: View {
@@ -755,22 +770,34 @@ struct ProExportOptionsSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text("\(pointCount) titik survei & \(digitizedCount) fitur digitasi siap diekspor ke QGIS, Avenza Maps, Excel, atau Google Earth.")
+                Text("\(pointCount) titik survei & \(digitizedCount) fitur digitasi siap diekspor ke QGIS, AutoCAD, Surpac, Vulcan, Avenza, atau Excel.")
                     .font(.footnote)
                     .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
 
-                Picker("Format", selection: $selectedFormat) {
-                    ForEach(ProExportFormat.allCases, id: \.self) { fmt in
-                        Text(fmt.rawValue).tag(fmt)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(ProExportFormat.allCases, id: \.self) { fmt in
+                            Button {
+                                selectedFormat = fmt
+                            } label: {
+                                Text(fmt.rawValue)
+                                    .font(.caption.weight(.bold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(selectedFormat == fmt ? AMMTheme.fabPrimary(isDark: isDark) : AMMTheme.surfaceVariant(isDark: isDark))
+                                    .foregroundColor(selectedFormat == fmt ? .white : AMMTheme.onSurface(isDark: isDark))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
 
                 VStack(spacing: 10) {
-                    destRow(icon: "folder.fill.badge.plus", title: "Simpan ke Perangkat (Files)", subtitle: "Simpan file .\(selectedFormat.rawValue.lowercased()) ke iPad / iCloud Drive", highlight: true, dest: .saveToDevice)
+                    destRow(icon: "folder.fill.badge.plus", title: "Simpan ke Perangkat (Files)", subtitle: "Simpan file .\(selectedFormat.fileExtensionHint) ke iPad / iCloud Drive", highlight: true, dest: .saveToDevice)
                     destRow(icon: "airplayaudio", title: "Bagikan melalui AirDrop", subtitle: "Kirim cepat ke Mac, iPad, atau iPhone terdekat", highlight: false, dest: .airDrop)
                     destRow(icon: "paperplane.fill", title: "Bagikan melalui WhatsApp", subtitle: "Kirim langsung ke chat atau grup tim lapangan", highlight: false, dest: .whatsApp)
-                    destRow(icon: "square.and.arrow.up", title: "Bagikan ke Platform Lainnya", subtitle: "QGIS, Avenza Maps, Email, Drive, Telegram", highlight: false, dest: .otherPlatforms)
+                    destRow(icon: "square.and.arrow.up", title: "Bagikan ke Platform Lainnya", subtitle: "QGIS, AutoCAD, Avenza Maps, Email, Drive", highlight: false, dest: .otherPlatforms)
                 }
                 Spacer(minLength: 0)
             }

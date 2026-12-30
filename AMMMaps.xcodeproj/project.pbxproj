@@ -69,6 +69,12 @@
 		53B000030000000000000003 /* IPadV53ToolsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F000020000000000000002 /* IPadV53ToolsViews.swift */; };
 		53B000040000000000000004 /* AMMMapsLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F000030000000000000003 /* AMMMapsLiveActivityWidget.swift */; };
 		53B000050000000000000005 /* AMMMapsLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 53F000050000000000000005 /* AMMMapsLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A60000010000000000000001 /* MiningCadExportAndSurveyEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000010000000000000001 /* MiningCadExportAndSurveyEngine.swift */; };
+		A60000020000000000000002 /* MiningEngineeringV6Engine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000020000000000000002 /* MiningEngineeringV6Engine.swift */; };
+		A60000030000000000000003 /* QgisPluginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000030000000000000003 /* QgisPluginManager.swift */; };
+		A60000040000000000000004 /* VulcanHoverToolbarAndToolbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000040000000000000004 /* VulcanHoverToolbarAndToolbox.swift */; };
+		A60000050000000000000005 /* IPadV6MineCadSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000050000000000000005 /* IPadV6MineCadSheets.swift */; };
+		A60000060000000000000006 /* IPadV6GeoAndProjectSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000060000000000000006 /* IPadV6GeoAndProjectSheets.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -160,6 +166,12 @@
 		53F000030000000000000003 /* AMMMapsLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMMMapsLiveActivityWidget.swift; sourceTree = "<group>"; };
 		53F000040000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		53F000050000000000000005 /* AMMMapsLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AMMMapsLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B60000010000000000000001 /* MiningCadExportAndSurveyEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiningCadExportAndSurveyEngine.swift; sourceTree = "<group>"; };
+		B60000020000000000000002 /* MiningEngineeringV6Engine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiningEngineeringV6Engine.swift; sourceTree = "<group>"; };
+		B60000030000000000000003 /* QgisPluginManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QgisPluginManager.swift; sourceTree = "<group>"; };
+		B60000040000000000000004 /* VulcanHoverToolbarAndToolbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VulcanHoverToolbarAndToolbox.swift; sourceTree = "<group>"; };
+		B60000050000000000000005 /* IPadV6MineCadSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadV6MineCadSheets.swift; sourceTree = "<group>"; };
+		B60000060000000000000006 /* IPadV6GeoAndProjectSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadV6GeoAndProjectSheets.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -265,6 +277,8 @@
 		9F2E65DB4140428A0B8FB0F1 /* Parsers */ = {
 			isa = PBXGroup;
 			children = (
+				B60000010000000000000001 /* MiningCadExportAndSurveyEngine.swift */,
+				B60000020000000000000002 /* MiningEngineeringV6Engine.swift */,
 				7E3B3BD178C20A20DFD90037 /* CrossSectionAndCutFillEngine.swift */,
 				16DBF68655FA5341B7A3D120 /* DrillholeParser.swift */,
 				4CFD07964A995E3B3B343934 /* DxfParser.swift */,
@@ -292,6 +306,7 @@
 		6EE67047A4B2648DDBB08231 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				B60000030000000000000003 /* QgisPluginManager.swift */,
 				46CF0F731D721774BB34318E /* PhotoWatermarkService.swift */,
 				5731CBD1792C1B269379D34D /* LiveActivityBannerService.swift */,
 				A74DDDE64BD40C601DD524A5 /* PdfMapReportComposer.swift */,
@@ -308,6 +323,9 @@
 		58492F208780FA5EF3807E8F /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				B60000040000000000000004 /* VulcanHoverToolbarAndToolbox.swift */,
+				B60000050000000000000005 /* IPadV6MineCadSheets.swift */,
+				B60000060000000000000006 /* IPadV6GeoAndProjectSheets.swift */,
 				6F2A63BCAD211ACA29E41FB0 /* FieldProV5Sheets.swift */,
 				D15100020000000000000001 /* LiquidGlassStyle.swift */,
 				5FFA9E77DC1E8FB4F6A4AEF6 /* ARStakeoutView.swift */,
@@ -431,6 +449,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A60000010000000000000001 /* MiningCadExportAndSurveyEngine.swift in Sources */,
+				A60000020000000000000002 /* MiningEngineeringV6Engine.swift in Sources */,
+				A60000030000000000000003 /* QgisPluginManager.swift in Sources */,
+				A60000040000000000000004 /* VulcanHoverToolbarAndToolbox.swift in Sources */,
+				A60000050000000000000005 /* IPadV6MineCadSheets.swift in Sources */,
+				A60000060000000000000006 /* IPadV6GeoAndProjectSheets.swift in Sources */,
 				45CCC08371AAA6F101980727 /* FieldProV5Models.swift in Sources */,
 				D693E3CCEEF34B3B0D10FB67 /* PhotoWatermarkService.swift in Sources */,
 				B6611C4B43D8135F70AD2515 /* LiveActivityBannerService.swift in Sources */,
@@ -555,7 +579,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 530;
+				CURRENT_PROJECT_VERSION = 600;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMaps/App/Info.plist;
@@ -564,7 +588,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 5.3.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -584,7 +608,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 530;
+				CURRENT_PROJECT_VERSION = 600;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMaps/App/Info.plist;
@@ -593,7 +617,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 5.3.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -613,7 +637,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 530;
+				CURRENT_PROJECT_VERSION = 600;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMapsLiveActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
@@ -622,7 +646,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 5.3.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps.liveactivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -640,7 +664,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 530;
+				CURRENT_PROJECT_VERSION = 600;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMapsLiveActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
@@ -649,7 +673,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 5.3.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps.liveactivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
