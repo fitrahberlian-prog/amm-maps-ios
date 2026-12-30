@@ -952,7 +952,7 @@ private struct IPadQgisLeftDrawer: View {
                 ForEach(Array(filteredLayers.enumerated()), id: \.element.id) { idx, layer in
                     qgisLayerCard(layer: layer, index: idx, totalCount: filteredLayers.count)
                 }
-            } else if !layerSearchText.trimmingCharacters(in: .whitespaces).isEmpty {
+            } else if !layerSearch.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text("Tidak ada layer yang cocok.")
                     .font(.caption2)
                     .foregroundColor(.secondary)
