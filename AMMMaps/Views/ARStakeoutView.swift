@@ -21,9 +21,9 @@ struct ARStakeoutOverlaySheet: View {
             // AR Pin Projection Layer
             GeometryReader { geo in
                 let userGeo = activeUserGeo
-                let heading = viewModel.gpsState.bearing ?? 0.0
-                let fovH: Double = 62.0
-                let fovV: Double = 46.0
+                let heading = normalizedHeading(rawHeading: viewModel.gpsState.bearing ?? 0.0, isLandscape: geo.size.width > geo.size.height)
+                let fovH: Double = geo.size.width > geo.size.height ? 68.0 : 54.0
+                let fovV: Double = geo.size.width > geo.size.height ? 44.0 : 62.0
 
                 ZStack {
                     // Horizon line
@@ -109,7 +109,7 @@ struct ARStakeoutOverlaySheet: View {
             VStack {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("AR STAKEOUT & FIELD OVERLAY")
+                        Text("AR STAKEOUT")
                             .font(.caption.weight(.heavy))
                             .foregroundColor(Color(hex: 0x4ADE80))
                         Text(String(format: "Azimuth %.0f° (%@) • Pitch %+.0f°",
@@ -142,7 +142,7 @@ struct ARStakeoutOverlaySheet: View {
                         .foregroundColor(Color(hex: 0x38BDF8))
                     Text(viewModel.stakeoutTarget != nil
                          ? "Arahkan kamera ke lapangan untuk melihat patok target AR"
-                         : "Menampilkan titik KMZ/survei terdekat dalam radius 1.5 km")
+                         : "Menampilkan titik terdekat dalam radius 1.5 km")
                         .font(.caption)
                         .foregroundColor(.white)
                     Spacer()
@@ -161,6 +161,27 @@ struct ARStakeoutOverlaySheet: View {
         .onDisappear {
             motion.stop()
         }
+    }
+
+    private func normalizedHeading(rawHeading: Double, isLandscape: Bool) -> Double {
+        guard isLandscape else { return rawHeading }
+        let orient = Self.currentInterfaceOrientation()
+        let offset: Double
+        switch orient {
+        case .landscapeLeft: offset = -90.0
+        case .landscapeRight: offset = 90.0
+        default: offset = 0.0
+        }
+        var h = (rawHeading + offset).truncatingRemainder(dividingBy: 360.0)
+        if h < 0 { h += 360.0 }
+        return h
+    }
+
+    static func currentInterfaceOrientation() -> UIInterfaceOrientation {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first(where: { $0.activationState == .foregroundActive })?.interfaceOrientation
+            ?? scenes.first?.interfaceOrientation
+            ?? .landscapeRight
     }
 
     private var activeUserGeo: GeoPoint? {
@@ -227,9 +248,9 @@ private final class ARPitchTracker: ObservableObject {
         guard manager.isDeviceMotionAvailable else { return }
         manager.deviceMotionUpdateInterval = 0.05
         manager.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
-            guard let att = data?.attitude else { return }
-            // Portrait phone held upright has attitude.pitch near pi/2
-            let deg = (att.pitch - .pi / 2.0) * 180.0 / .pi
+            guard let g = data?.gravity else { return }
+            // Orientation-invariant camera pitch from gravity vector (works cleanly in Landscape Left/Right & Portrait!)
+            let deg = asin(max(-1.0, min(1.0, -g.z))) * 180.0 / .pi
             self?.pitchDeg = max(-60, min(60, deg))
         }
     }
@@ -245,7 +266,9 @@ private struct ARCameraPreviewView: UIViewRepresentable {
         v.startCamera()
         return v
     }
-    func updateUIView(_ uiView: CameraHostView, context: Context) {}
+    func updateUIView(_ uiView: CameraHostView, context: Context) {
+        uiView.syncPreviewOrientation()
+    }
     static func dismantleUIView(_ uiView: CameraHostView, coordinator: ()) {
         uiView.stopCamera()
     }
@@ -254,6 +277,7 @@ private struct ARCameraPreviewView: UIViewRepresentable {
 private final class CameraHostView: UIView {
     private let session = AVCaptureSession()
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var orientationObserver: NSObjectProtocol?
 
     func startCamera() {
         backgroundColor = .black
@@ -270,20 +294,66 @@ private final class CameraHostView: UIView {
         layer.frame = bounds
         self.layer.addSublayer(layer)
         self.previewLayer = layer
+        syncPreviewOrientation()
+
+        orientationObserver = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncPreviewOrientation()
+        }
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.session.startRunning()
+            DispatchQueue.main.async {
+                self?.syncPreviewOrientation()
+            }
         }
     }
 
     func stopCamera() {
+        if let obs = orientationObserver {
+            NotificationCenter.default.removeObserver(obs)
+            orientationObserver = nil
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.session.stopRunning()
         }
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncPreviewOrientation()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         previewLayer?.frame = bounds
+        syncPreviewOrientation()
+    }
+
+    func syncPreviewOrientation() {
+        guard let conn = previewLayer?.connection else { return }
+        let io = window?.windowScene?.interfaceOrientation ?? ARStakeoutOverlaySheet.currentInterfaceOrientation()
+        if #available(iOS 17.0, *) {
+            let angle: CGFloat
+            switch io {
+            case .landscapeLeft: angle = 180
+            case .landscapeRight: angle = 0
+            case .portraitUpsideDown: angle = 270
+            default: angle = 90
+            }
+            if conn.isVideoRotationAngleSupported(angle) {
+                conn.videoRotationAngle = angle
+            }
+        } else if conn.isVideoOrientationSupported {
+            switch io {
+            case .landscapeLeft: conn.videoOrientation = .landscapeLeft
+            case .landscapeRight: conn.videoOrientation = .landscapeRight
+            case .portraitUpsideDown: conn.videoOrientation = .portraitUpsideDown
+            default: conn.videoOrientation = .portrait
+            }
+        }
     }
 }

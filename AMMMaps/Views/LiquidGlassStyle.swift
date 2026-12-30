@@ -1,10 +1,11 @@
+import ARKit
 import SwiftUI
 import UIKit
 
 /// Automatic short app version formatter (e.g. "5.1.0" -> "5.1").
 enum AMMAppVersion {
     static var full: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "5.1.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "5.2.0"
     }
 
     static var short: String {
@@ -298,3 +299,259 @@ final class PhotoLibrarySaver: NSObject {
         }
     }
 }
+
+// MARK: - Device Capabilities (LiDAR Detection for iPhone & iPad)
+
+enum AMMDeviceCapabilities {
+    static let supportsLidar: Bool = {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
+        #endif
+    }()
+}
+
+// MARK: - Cartographic Ratio Scale (`1 : 1.000`) & Graphic Scale Bar (iPhone & iPad)
+
+struct CartographicScaleBarView: View {
+    let metersPerPoint: Double
+    var isDark: Bool = true
+
+    private var computed: (ratioText: String, barLabel: String, barPoints: CGFloat) {
+        guard metersPerPoint > 0 && metersPerPoint.isFinite else {
+            return ("1 : —", "—", 60)
+        }
+        // Standard iOS/iPadOS physical density: ~132–163 pt per inch (approx 5,600 pt per real meter)
+        let ptPerMeter: Double = UIDevice.current.userInterfaceIdiom == .pad ? 5197.0 : 6299.0
+        let rawDenom = max(10.0, metersPerPoint * ptPerMeter)
+        let niceDenom: Int
+        if rawDenom < 100 {
+            niceDenom = max(10, Int((rawDenom / 10.0).rounded()) * 10)
+        } else if rawDenom < 1_000 {
+            niceDenom = Int((rawDenom / 50.0).rounded()) * 50
+        } else if rawDenom < 10_000 {
+            niceDenom = Int((rawDenom / 250.0).rounded()) * 250
+        } else if rawDenom < 100_000 {
+            niceDenom = Int((rawDenom / 1_000.0).rounded()) * 1_000
+        } else {
+            niceDenom = Int((rawDenom / 10_000.0).rounded()) * 10_000
+        }
+
+        let nf = NumberFormatter()
+        nf.locale = Locale(identifier: "id_ID")
+        nf.numberStyle = .decimal
+        let denomStr = nf.string(from: NSNumber(value: niceDenom)) ?? "\(niceDenom)"
+
+        let targetMeters = metersPerPoint * 74.0
+        let steps: [Double] = [
+            0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500,
+            1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000
+        ]
+        let chosen = steps.min(by: { abs($0 - targetMeters) < abs($1 - targetMeters) }) ?? 100.0
+        let widthPt = CGFloat(min(max(chosen / metersPerPoint, 36.0), 124.0))
+        let label: String
+        if chosen < 1.0 {
+            label = "\(Int(chosen * 100)) cm"
+        } else if chosen >= 1000.0 {
+            label = "\(Int(chosen / 1000.0)) km"
+        } else {
+            label = "\(Int(chosen)) m"
+        }
+        return ("1 : \(denomStr)", label, widthPt)
+    }
+
+    var body: some View {
+        let info = computed
+        HStack(spacing: 10) {
+            Text(info.ratioText)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(Color(hex: 0xA7F3D0))
+
+            VStack(spacing: 2) {
+                Text(info.barLabel)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white)
+                Canvas { ctx, sz in
+                    var p = Path()
+                    p.move(to: CGPoint(x: 0, y: 0))
+                    p.addLine(to: CGPoint(x: 0, y: sz.height))
+                    p.addLine(to: CGPoint(x: sz.width, y: sz.height))
+                    p.addLine(to: CGPoint(x: sz.width, y: 0))
+                    ctx.stroke(p, with: .color(.white), lineWidth: 1.8)
+                    var mid = Path()
+                    mid.move(to: CGPoint(x: sz.width * 0.5, y: sz.height * 0.35))
+                    mid.addLine(to: CGPoint(x: sz.width * 0.5, y: sz.height))
+                    ctx.stroke(mid, with: .color(Color(hex: 0x34D399)), lineWidth: 1.5)
+                }
+                .frame(width: info.barPoints, height: 6)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color(hex: 0x0F172A, alpha: 0.84))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 0.8)
+        )
+    }
+}
+
+// MARK: - iPad Apple Pencil-Only Freehand Sketch Overlay (Strict Palm Rejection — Ignores Finger & Palm!)
+
+struct ApplePencilFreehandOverlay: UIViewRepresentable {
+    let isEnabled: Bool
+    let onStrokeCompleted: ([CGPoint]) -> Void
+
+    func makeUIView(context: Context) -> PencilOnlyStrokeView {
+        let v = PencilOnlyStrokeView()
+        v.isEnabled = isEnabled
+        v.onStrokeCompleted = onStrokeCompleted
+        return v
+    }
+
+    func updateUIView(_ uiView: PencilOnlyStrokeView, context: Context) {
+        uiView.isEnabled = isEnabled
+        uiView.onStrokeCompleted = onStrokeCompleted
+        uiView.isUserInteractionEnabled = isEnabled
+    }
+}
+
+final class PencilOnlyStrokeView: UIView {
+    var isEnabled: Bool = false
+    var onStrokeCompleted: (([CGPoint]) -> Void)?
+    private var activePoints: [CGPoint] = []
+    private let strokeLayer = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isMultipleTouchEnabled = false
+        strokeLayer.strokeColor = UIColor(red: 0.06, green: 0.73, blue: 0.51, alpha: 0.95).cgColor
+        strokeLayer.fillColor = UIColor(red: 0.06, green: 0.73, blue: 0.51, alpha: 0.16).cgColor
+        strokeLayer.lineWidth = 3.0
+        strokeLayer.lineCap = .round
+        strokeLayer.lineJoin = .round
+        layer.addSublayer(strokeLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Strict Palm & Finger Rejection: only `.pencil` touches are accepted; finger/palm passes straight through!
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard isEnabled else { return false }
+        if let touches = event?.allTouches, !touches.isEmpty {
+            return touches.contains { $0.type == .pencil }
+        }
+        return true
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isEnabled, let pencil = touches.first(where: { $0.type == .pencil }) else { return }
+        activePoints = [pencil.location(in: self)]
+        updatePath()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isEnabled, let pencil = touches.first(where: { $0.type == .pencil }) else { return }
+        let pt = pencil.location(in: self)
+        if let last = activePoints.last {
+            if hypot(pt.x - last.x, pt.y - last.y) >= 5.0 {
+                activePoints.append(pt)
+                updatePath()
+            }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isEnabled, touches.contains(where: { $0.type == .pencil }) else { return }
+        let pts = activePoints
+        activePoints = []
+        strokeLayer.path = nil
+        if pts.count >= 2 {
+            onStrokeCompleted?(pts)
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        activePoints = []
+        strokeLayer.path = nil
+    }
+
+    private func updatePath() {
+        guard activePoints.count >= 2 else {
+            strokeLayer.path = nil
+            return
+        }
+        let path = UIBezierPath()
+        path.move(to: activePoints[0])
+        for p in activePoints.dropFirst() { path.addLine(to: p) }
+        strokeLayer.path = path.cgPath
+    }
+}
+
+// MARK: - iPad Mouse-Only Snapping Detector (Tracks Indirect Pointer / Mouse Hover & Clicks Only)
+
+struct MousePointerInputTracker: UIViewRepresentable {
+    let isActive: Bool
+    let onMouseHover: (CGPoint?) -> Void
+    let onMouseClick: (CGPoint) -> Void
+
+    func makeUIView(context: Context) -> MouseTrackerView {
+        let v = MouseTrackerView()
+        v.onMouseHover = onMouseHover
+        v.onMouseClick = onMouseClick
+        v.isActive = isActive
+        return v
+    }
+
+    func updateUIView(_ uiView: MouseTrackerView, context: Context) {
+        uiView.isActive = isActive
+        uiView.onMouseHover = onMouseHover
+        uiView.onMouseClick = onMouseClick
+    }
+}
+
+final class MouseTrackerView: UIView {
+    var isActive: Bool = false
+    var onMouseHover: ((CGPoint?) -> Void)?
+    var onMouseClick: ((CGPoint) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
+        addGestureRecognizer(hover)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Only intercepts `.indirectPointer` (Mouse/Trackpad); finger & Pencil pass straight through untouched!
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard isActive else { return false }
+        if let touches = event?.allTouches, !touches.isEmpty {
+            return touches.contains { $0.type == .indirectPointer }
+        }
+        return false
+    }
+
+    @objc private func handleHover(_ gr: UIHoverGestureRecognizer) {
+        guard isActive else {
+            onMouseHover?(nil)
+            return
+        }
+        switch gr.state {
+        case .began, .changed:
+            onMouseHover?(gr.location(in: self))
+        default:
+            onMouseHover?(nil)
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard isActive, let mouse = touches.first(where: { $0.type == .indirectPointer }) else { return }
+        onMouseClick?(mouse.location(in: self))
+    }
+}
+

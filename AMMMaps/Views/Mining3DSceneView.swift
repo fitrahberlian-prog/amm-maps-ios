@@ -15,9 +15,37 @@ enum Mining3DCameraPreset: String, CaseIterable {
     case sideEast = "Samping"
 }
 
-/// Hardware-accelerated SceneKit + Metal 3D Mining Viewer for iPad Pro GIS.
+enum Mining3DColorRamp: String, CaseIterable, Identifiable {
+    case rainbow = "Pelangi"
+    case topography = "Topografi"
+    case inferno = "Inferno"
+    case viridis = "Viridis"
+    case emeraldBlue = "Biru-Hijau"
+    case custom = "Kustom"
+
+    var id: String { rawValue }
+
+    func previewColors(customLow: Color, customHigh: Color) -> [Color] {
+        switch self {
+        case .rainbow:
+            return [Color(hex: 0x1A59E6), Color(hex: 0x1AD9E6), Color(hex: 0x4DD940), Color(hex: 0xF2D91A), Color(hex: 0xF26014)]
+        case .topography:
+            return [Color(hex: 0x14532D), Color(hex: 0x22C55E), Color(hex: 0xEAB308), Color(hex: 0x92400E), Color(hex: 0xF8FAFC)]
+        case .inferno:
+            return [Color(hex: 0x1B0C41), Color(hex: 0x781C6D), Color(hex: 0xED6925), Color(hex: 0xFCFFA4)]
+        case .viridis:
+            return [Color(hex: 0x440154), Color(hex: 0x31688E), Color(hex: 0x35B779), Color(hex: 0xFDE725)]
+        case .emeraldBlue:
+            return [Color(hex: 0x0F172A), Color(hex: 0x0284C7), Color(hex: 0x10B981), Color(hex: 0xA7F3D0)]
+        case .custom:
+            return [customLow, customHigh]
+        }
+    }
+}
+
+/// Hardware-accelerated SceneKit + Metal 3D Mining Viewer for iPad.
 /// Displays Maptek Vulcan (.00t, .bmf) and GEOVIA Surpac (.str, .dtm, .mdl) in full interactive 3D
-/// with 360° touch orbit, zoom, pan, vertical exaggeration, RL slice, variable picker, and cut-off grade filter.
+/// with 360° touch orbit, working camera presets, customizable elevation color palette, RL slice, and cut-off filter.
 struct Mining3DViewerSheet: View {
     let model: Mining3DModel
     let isDark: Bool
@@ -29,10 +57,16 @@ struct Mining3DViewerSheet: View {
     @State private var cameraPreset: Mining3DCameraPreset = .isometric
     @State private var cameraPresetNonce: Int = 0
 
+    // Elevation / Variable Color Legend customization (Presets + Custom Min/Max ColorPickers)
+    @State private var colorRamp: Mining3DColorRamp = .rainbow
+    @State private var customLowColor: Color = Color(hex: 0x1D4ED8)
+    @State private var customHighColor: Color = Color(hex: 0xEF4444)
+    @State private var showColorRampPopover: Bool = false
+
     // Block Model interactive controls
     @State private var selectedVariableName: String = ""
-    @State private var cutoffRatio: Double = 0.0        // 0.0 .. 1.0 of variable min..max
-    @State private var rlSliceMinRatio: Double = 0.0    // 0.0 .. 1.0 of Z min..max
+    @State private var cutoffRatio: Double = 0.0
+    @State private var rlSliceMinRatio: Double = 0.0
     @State private var rlSliceMaxRatio: Double = 1.0
 
     @State private var showControlsPanel: Bool = true
@@ -49,12 +83,15 @@ struct Mining3DViewerSheet: View {
                     cutoffRatio: cutoffRatio,
                     rlSliceMinRatio: rlSliceMinRatio,
                     rlSliceMaxRatio: rlSliceMaxRatio,
+                    colorRamp: colorRamp,
+                    customLowColor: UIColor(customLowColor),
+                    customHighColor: UIColor(customHighColor),
                     cameraPreset: cameraPreset,
                     cameraPresetNonce: cameraPresetNonce
                 )
                 .ignoresSafeArea(edges: .bottom)
 
-                // Top-left camera preset pills & legend
+                // Top-left camera preset pills & interactive color legend
                 VStack {
                     HStack(alignment: .top) {
                         cameraPresetBar
@@ -123,36 +160,86 @@ struct Mining3DViewerSheet: View {
 
     private var colorRampLegendCard: some View {
         let rangeInfo = legendMinMaxLabels()
-        return VStack(alignment: .trailing, spacing: 4) {
-            Text(rangeInfo.title)
-                .font(.caption2.weight(.bold))
-                .foregroundColor(.white)
-            HStack(spacing: 6) {
-                Text(rangeInfo.minLabel)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.9))
-                LinearGradient(
-                    colors: [
-                        Color(hex: 0x1A59E6),
-                        Color(hex: 0x1AD9E6),
-                        Color(hex: 0x4DD940),
-                        Color(hex: 0xF2D91A),
-                        Color(hex: 0xF26014)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: 96, height: 10)
-                .clipShape(Capsule())
-                Text(rangeInfo.maxLabel)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.9))
+        return Button {
+            showColorRampPopover.toggle()
+        } label: {
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 5) {
+                    Text(rangeInfo.title)
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(.white)
+                    Image(systemName: "paintpalette.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color(hex: 0x34D399))
+                }
+                HStack(spacing: 6) {
+                    Text(rangeInfo.minLabel)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.9))
+                    LinearGradient(
+                        colors: colorRamp.previewColors(customLow: customLowColor, customHigh: customHighColor),
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 96, height: 10)
+                    .clipShape(Capsule())
+                    Text(rangeInfo.maxLabel)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.9))
+                }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.black.opacity(0.72))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.22), lineWidth: 1))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.black.opacity(0.68))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .buttonStyle(.plain)
+        .popover(isPresented: $showColorRampPopover) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Warna Legenda Elevasi")
+                    .font(.subheadline.weight(.bold))
+
+                ForEach(Mining3DColorRamp.allCases) { ramp in
+                    Button {
+                        colorRamp = ramp
+                    } label: {
+                        HStack(spacing: 10) {
+                            LinearGradient(
+                                colors: ramp.previewColors(customLow: customLowColor, customHigh: customHighColor),
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 68, height: 12)
+                            .clipShape(Capsule())
+                            Text(ramp.rawValue)
+                                .font(.caption.weight(colorRamp == ramp ? .bold : .regular))
+                                .foregroundColor(.primary)
+                            Spacer()
+                            if colorRamp == ramp {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundColor(Color(hex: 0x059669))
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider()
+                Text("Warna Kustom (Terendah → Tertinggi)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.secondary)
+                ColorPicker("Elevasi Terendah", selection: $customLowColor, supportsOpacity: false)
+                    .font(.caption)
+                    .onChange(of: customLowColor) { _ in colorRamp = .custom }
+                ColorPicker("Elevasi Tertinggi", selection: $customHighColor, supportsOpacity: false)
+                    .font(.caption)
+                    .onChange(of: customHighColor) { _ in colorRamp = .custom }
+            }
+            .padding(16)
+            .frame(width: 270)
+        }
     }
 
     private var bottomControlDock: some View {
@@ -292,6 +379,9 @@ private struct Mining3DSceneContainer: UIViewRepresentable {
     let cutoffRatio: Double
     let rlSliceMinRatio: Double
     let rlSliceMaxRatio: Double
+    let colorRamp: Mining3DColorRamp
+    let customLowColor: UIColor
+    let customHighColor: UIColor
     let cameraPreset: Mining3DCameraPreset
     let cameraPresetNonce: Int
 
@@ -349,39 +439,68 @@ private struct Mining3DSceneContainer: UIViewRepresentable {
         scene.rootNode.addChildNode(context.coordinator.contentNode)
 
         rebuildGeometry(in: context.coordinator)
-        applyCameraPreset(cameraPreset, to: view, coordinator: context.coordinator)
+        applyCameraPreset(cameraPreset, to: view, coordinator: context.coordinator, animated: false)
         return view
     }
 
     func updateUIView(_ uiView: SCNView, context: Context) {
         uiView.backgroundColor = isDark ? UIColor(red: 0.06, green: 0.09, blue: 0.14, alpha: 1) : UIColor(red: 0.92, green: 0.95, blue: 0.98, alpha: 1)
 
-        let sig = "\(model.id)|\(renderStyle.rawValue)|\(String(format: "%.2f", verticalExaggeration))|\(selectedVariableName)|\(String(format: "%.2f", cutoffRatio))|\(String(format: "%.2f", rlSliceMinRatio))|\(String(format: "%.2f", rlSliceMaxRatio))"
+        let lowSig = colorComponentsSignature(customLowColor)
+        let highSig = colorComponentsSignature(customHighColor)
+        let sig = "\(model.id)|\(renderStyle.rawValue)|\(String(format: "%.2f", verticalExaggeration))|\(selectedVariableName)|\(String(format: "%.2f", cutoffRatio))|\(String(format: "%.2f", rlSliceMinRatio))|\(String(format: "%.2f", rlSliceMaxRatio))|\(colorRamp.rawValue)|\(lowSig)|\(highSig)"
         if context.coordinator.lastSignature != sig {
             context.coordinator.lastSignature = sig
             rebuildGeometry(in: context.coordinator)
         }
         if context.coordinator.lastPresetNonce != cameraPresetNonce {
             context.coordinator.lastPresetNonce = cameraPresetNonce
-            applyCameraPreset(cameraPreset, to: uiView, coordinator: context.coordinator)
+            applyCameraPreset(cameraPreset, to: uiView, coordinator: context.coordinator, animated: true)
         }
     }
 
-    private func applyCameraPreset(_ preset: Mining3DCameraPreset, to view: SCNView, coordinator: Coordinator) {
+    private func colorComponentsSignature(_ c: UIColor) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "%.2f,%.2f,%.2f", r, g, b)
+    }
+
+    /// Reliably snaps SceneKit camera even after user touch orbit (resets defaultCameraController's free camera).
+    private func applyCameraPreset(_ preset: Mining3DCameraPreset, to view: SCNView, coordinator: Coordinator, animated: Bool) {
+        view.defaultCameraController.stopInertia()
         let cam = coordinator.cameraNode
-        SCNTransaction.begin()
-        SCNTransaction.animationDuration = 0.45
+        // Always ensure pointOfView is bound back to our cameraNode (allowsCameraControl swaps it on touch!)
+        if view.pointOfView !== cam {
+            if let activePov = view.pointOfView {
+                cam.transform = activePov.worldTransform
+            }
+            view.pointOfView = cam
+        }
+        view.defaultCameraController.pointOfView = cam
+        view.defaultCameraController.target = SCNVector3(0, 0, 0)
+
+        let targetPos: SCNVector3
+        let upVec: SCNVector3
         switch preset {
         case .isometric:
-            cam.position = SCNVector3(9.5, 8.0, 9.5)
+            targetPos = SCNVector3(9.5, 8.0, 9.5)
+            upVec = SCNVector3(0, 1, 0)
         case .topPlan:
-            cam.position = SCNVector3(0.0, 16.0, 0.01)
+            targetPos = SCNVector3(0.0, 16.0, 0.05)
+            upVec = SCNVector3(0, 0, -1)
         case .frontNorth:
-            cam.position = SCNVector3(0.0, 2.5, 13.5)
+            targetPos = SCNVector3(0.0, 2.2, 13.5)
+            upVec = SCNVector3(0, 1, 0)
         case .sideEast:
-            cam.position = SCNVector3(13.5, 2.5, 0.0)
+            targetPos = SCNVector3(13.5, 2.2, 0.0)
+            upVec = SCNVector3(0, 1, 0)
         }
-        cam.look(at: SCNVector3(0, 0, 0))
+
+        SCNTransaction.begin()
+        SCNTransaction.animationDuration = animated ? 0.42 : 0.0
+        SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        cam.position = targetPos
+        cam.look(at: SCNVector3(0, 0, 0), up: upVec, localFront: SCNVector3(0, 0, -1))
         view.defaultCameraController.target = SCNVector3(0, 0, 0)
         SCNTransaction.commit()
     }
@@ -664,11 +783,54 @@ private struct Mining3DSceneContainer: UIViewRepresentable {
     }
 
     private func hypsometricRGB(z: Double, minZ: Double, maxZ: Double) -> (Float, Float, Float) {
-        let argb = QgisGeometryMath.elevationRampArgb(z: z, minZ: minZ, maxZ: maxZ, alpha: 0xFF)
-        let r = Float((argb >> 16) & 0xFF) / 255.0
-        let g = Float((argb >> 8) & 0xFF) / 255.0
-        let b = Float(argb & 0xFF) / 255.0
-        return (r, g, b)
+        let span = max(maxZ - minZ, 0.001)
+        let t = Float(min(max((z - minZ) / span, 0.0), 1.0))
+
+        switch colorRamp {
+        case .rainbow:
+            let argb = QgisGeometryMath.elevationRampArgb(z: z, minZ: minZ, maxZ: maxZ, alpha: 0xFF)
+            return (Float((argb >> 16) & 0xFF) / 255.0, Float((argb >> 8) & 0xFF) / 255.0, Float(argb & 0xFF) / 255.0)
+        case .topography:
+            return multiStopRGB(t: t, stops: [
+                (0.08, 0.33, 0.18), (0.13, 0.77, 0.37), (0.92, 0.70, 0.03), (0.57, 0.25, 0.05), (0.97, 0.98, 0.99)
+            ])
+        case .inferno:
+            return multiStopRGB(t: t, stops: [
+                (0.11, 0.05, 0.25), (0.47, 0.11, 0.43), (0.93, 0.41, 0.15), (0.99, 1.00, 0.64)
+            ])
+        case .viridis:
+            return multiStopRGB(t: t, stops: [
+                (0.27, 0.00, 0.33), (0.19, 0.41, 0.56), (0.21, 0.72, 0.47), (0.99, 0.91, 0.15)
+            ])
+        case .emeraldBlue:
+            return multiStopRGB(t: t, stops: [
+                (0.06, 0.09, 0.16), (0.01, 0.52, 0.78), (0.06, 0.73, 0.51), (0.65, 0.95, 0.82)
+            ])
+        case .custom:
+            var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+            var r2: CGFloat = 1, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+            customLowColor.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+            customHighColor.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+            return (
+                Float(r1) + (Float(r2) - Float(r1)) * t,
+                Float(g1) + (Float(g2) - Float(g1)) * t,
+                Float(b1) + (Float(b2) - Float(b1)) * t
+            )
+        }
+    }
+
+    private func multiStopRGB(t: Float, stops: [(Float, Float, Float)]) -> (Float, Float, Float) {
+        guard stops.count >= 2 else { return stops.first ?? (0.5, 0.5, 0.5) }
+        let scaled = t * Float(stops.count - 1)
+        let idx = min(Int(scaled), stops.count - 2)
+        let frac = scaled - Float(idx)
+        let c0 = stops[idx]
+        let c1 = stops[idx + 1]
+        return (
+            c0.0 + (c1.0 - c0.0) * frac,
+            c0.1 + (c1.1 - c0.1) * frac,
+            c0.2 + (c1.2 - c0.2) * frac
+        )
     }
 
     private func categoryRGB(_ label: String) -> (Float, Float, Float) {

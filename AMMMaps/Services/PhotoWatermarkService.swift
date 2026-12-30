@@ -41,27 +41,49 @@ enum PhotoWatermarkService {
             let unit = min(max(min(w, h) / 42.0, 14.0), 44.0)
             let pad = unit * 0.7
 
-            // 1. Top-right AMM corporate badge
+            // 1. Top-right PT AMM corporate badge with PT AMM Logo
+            let logoImg = UIImage(named: "AMMMapsLogo")
             let badgeText = "PT ANTAREJA MAHADA MAKMUR • AMM MAPS" as NSString
             let badgeAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.boldSystemFont(ofSize: unit * 0.82),
                 .foregroundColor: UIColor.white
             ]
             let bSize = badgeText.size(withAttributes: badgeAttrs)
+            let logoSize: CGFloat = logoImg != nil ? unit * 1.95 : 0
+            let logoGap: CGFloat = logoImg != nil ? unit * 0.55 : 0
+            let badgeH = max(bSize.height + pad * 1.1, logoSize + unit * 0.45)
+            let badgeW = logoSize + logoGap + bSize.width + pad * 2.0
             let badgeRect = CGRect(
-                x: w - bSize.width - pad * 3.0,
+                x: w - badgeW - pad,
                 y: pad,
-                width: bSize.width + pad * 2.0,
-                height: bSize.height + pad * 1.0
+                width: badgeW,
+                height: badgeH
             )
-            let badgePath = UIBezierPath(roundedRect: badgeRect, cornerRadius: unit * 0.42)
-            UIColor(red: 10 / 255, green: 54 / 255, blue: 34 / 255, alpha: 0.86).setFill()
+            let badgePath = UIBezierPath(roundedRect: badgeRect, cornerRadius: unit * 0.48)
+            UIColor(red: 10 / 255, green: 54 / 255, blue: 34 / 255, alpha: 0.88).setFill()
             badgePath.fill()
-            UIColor(red: 52 / 255, green: 211 / 255, blue: 153 / 255, alpha: 0.90).setStroke()
+            UIColor(red: 52 / 255, green: 211 / 255, blue: 153 / 255, alpha: 0.92).setStroke()
             badgePath.lineWidth = max(1.5, unit * 0.08)
             badgePath.stroke()
+
+            var textX = badgeRect.minX + pad
+            if let logoImg {
+                let logoRect = CGRect(
+                    x: badgeRect.minX + pad * 0.72,
+                    y: badgeRect.midY - logoSize * 0.5,
+                    width: logoSize,
+                    height: logoSize
+                )
+                let logoBg = UIBezierPath(roundedRect: logoRect, cornerRadius: unit * 0.34)
+                UIColor.white.setFill()
+                logoBg.fill()
+                let inset = unit * 0.10
+                logoImg.draw(in: logoRect.insetBy(dx: inset, dy: inset))
+                textX = logoRect.maxX + logoGap
+            }
+
             badgeText.draw(
-                at: CGPoint(x: badgeRect.minX + pad, y: badgeRect.minY + pad * 0.5),
+                at: CGPoint(x: textX, y: badgeRect.midY - bSize.height * 0.5),
                 withAttributes: badgeAttrs
             )
 

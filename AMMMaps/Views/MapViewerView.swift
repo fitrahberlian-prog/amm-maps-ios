@@ -34,9 +34,11 @@ struct MapViewerView: View {
     @State private var showArStakeout = false
     @State private var showLidarScanner = false
     @State private var showGeofenceSheet = false
+    @State private var showMoreMenuSheet = false
     @State private var dismissedCompassAlert = false
     @State private var zoomCommand: MapZoomCommand? = nil
     @State private var latestCrosshairPagePoint = PagePoint(x: 0.5, y: 0.5)
+    @State private var liveMetersPerPoint: Double? = nil
 
     var body: some View {
         ZStack {
@@ -59,6 +61,7 @@ struct MapViewerView: View {
                     showDigitizedFeatures: viewModel.showDigitizedFeatures,
                     digitizeDraftVertices: viewModel.digitizeDraftVertices,
                     showLabels: viewModel.showMapLabels,
+                    hazardZones: viewModel.hazardZones,
                     onCrosshairChanged: { geo in
                         viewModel.crosshairGeo = geo
                         viewModel.scheduleHandoffBroadcast()
@@ -87,6 +90,9 @@ struct MapViewerView: View {
                     },
                     onPlacemarkMoved: { pm, newGeo in
                         viewModel.movePlacemarkOnOsm(pm, to: newGeo)
+                    },
+                    onMetersPerPointChanged: { mpp in
+                        liveMetersPerPoint = mpp
                     }
                 )
                 .ignoresSafeArea()
@@ -108,6 +114,7 @@ struct MapViewerView: View {
                     digitizeDraftVertices: viewModel.digitizeDraftVertices,
                     rasterOpacity: viewModel.rasterOpacity,
                     showLabels: viewModel.showMapLabels,
+                    hazardZones: viewModel.hazardZones,
                     onCrosshairChanged: { geo, pp in
                         viewModel.crosshairGeo = geo
                         latestCrosshairPagePoint = pp
@@ -140,6 +147,9 @@ struct MapViewerView: View {
                     },
                     onPlacemarkMoved: { pm, newPage in
                         viewModel.movePlacemarkOnPdf(pm, to: newPage)
+                    },
+                    onMetersPerPointChanged: { mpp in
+                        liveMetersPerPoint = mpp
                     }
                 )
                 .ignoresSafeArea()
@@ -154,6 +164,10 @@ struct MapViewerView: View {
                 Spacer()
 
                 HStack(alignment: .bottom) {
+                    if let mpp = liveMetersPerPoint, mpp > 0, mpp.isFinite {
+                        CartographicScaleBarView(metersPerPoint: mpp, isDark: isDark)
+                            .padding(.leading, 10)
+                    }
                     Spacer()
                     rightFabCluster
                 }
@@ -216,6 +230,61 @@ struct MapViewerView: View {
         .sheet(isPresented: $showGeofenceSheet) {
             UnsafeRadiusSheet(viewModel: viewModel, isDark: isDark)
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showMoreMenuSheet) {
+            MapMoreOptionsSheet(
+                isOsmMap: map.isOsmMap,
+                currentBasemap: viewModel.osmBasemapStyle,
+                onSelectBasemap: { style in
+                    viewModel.setOsmBasemapStyle(style)
+                    showMoreMenuSheet = false
+                },
+                onLocationSource: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showLocationSourceSheet = true }
+                },
+                onHandoff: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showHandoffSheet = true }
+                },
+                onArStakeout: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showArStakeout = true }
+                },
+                onLidar: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showLidarScanner = true }
+                },
+                onUnsafeRadius: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showGeofenceSheet = true }
+                },
+                onTheme: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showThemeSheet = true }
+                },
+                onSharePdf: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { viewModel.shareActivePdfMap() }
+                },
+                onMapInfo: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showMapInfoSheet = true }
+                },
+                onExportKmz: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showExportDialog = true }
+                },
+                onCalibrate: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { viewModel.beginManualCalibration() }
+                },
+                onAbout: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showAboutSheet = true }
+                }
+            )
+            .presentationDetents([.medium, .large])
         }
         // MARK: - Sheets & Dialogs
         .sheet(isPresented: $showVectorPicker) {
@@ -505,107 +574,8 @@ struct MapViewerView: View {
                         .frame(width: 34, height: 34)
                 }
 
-                Menu {
-                    Button {
-                        showLocationSourceSheet = true
-                    } label: {
-                        Label("Sumber Lokasi", systemImage: "antenna.radiowaves.left.and.right")
-                    }
-
-                    Button {
-                        showHandoffSheet = true
-                    } label: {
-                        Label("Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")
-                    }
-
-                    Divider()
-
-                    Button {
-                        showArStakeout = true
-                    } label: {
-                        Label("AR Stakeout", systemImage: "arkit")
-                    }
-
-                    Button {
-                        showLidarScanner = true
-                    } label: {
-                        Label("LiDAR Slope & Volume", systemImage: "cube.transparent")
-                    }
-
-                    Button {
-                        showGeofenceSheet = true
-                    } label: {
-                        Label("Tambah Radius Tidak Aman", systemImage: "exclamationmark.triangle.fill")
-                    }
-
-                    Divider()
-
-                    if map.isOsmMap {
-                        Menu("Peta Dasar") {
-                            ForEach(OsmBasemapStyle.allCases, id: \.self) { style in
-                                Button {
-                                    viewModel.setOsmBasemapStyle(style)
-                                } label: {
-                                    if viewModel.osmBasemapStyle == style {
-                                        Label(style.label, systemImage: "checkmark")
-                                    } else {
-                                        Text(style.label)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Button {
-                        viewModel.toggleMapLabels()
-                    } label: {
-                        Label(
-                            viewModel.showMapLabels ? "Sembunyikan Label" : "Tampilkan Label",
-                            systemImage: viewModel.showMapLabels ? "tag.slash" : "tag.fill"
-                        )
-                    }
-
-                    Button {
-                        showThemeSheet = true
-                    } label: {
-                        Label("Tema Tampilan", systemImage: "circle.lefthalf.filled")
-                    }
-
-                    if !map.isOsmMap {
-                        Button {
-                            viewModel.shareActivePdfMap()
-                        } label: {
-                            Label("Bagikan Peta PDF", systemImage: "square.and.arrow.up")
-                        }
-                    }
-
-                    Button {
-                        showMapInfoSheet = true
-                    } label: {
-                        Label("Info Peta", systemImage: "info.circle")
-                    }
-
-                    Button {
-                        showExportDialog = true
-                    } label: {
-                        Label("Ekspor KMZ (Kompatibel Avenza)", systemImage: "doc.zipper")
-                    }
-
-                    if !map.isOsmMap {
-                        Button {
-                            viewModel.beginManualCalibration()
-                        } label: {
-                            Label("Kalibrasi 2-Titik", systemImage: "viewfinder")
-                        }
-                    }
-
-                    Divider()
-
-                    Button {
-                        showAboutSheet = true
-                    } label: {
-                        Label("Tentang Aplikasi", systemImage: "building.2")
-                    }
+                Button {
+                    showMoreMenuSheet = true
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.system(size: 19))
@@ -975,14 +945,25 @@ struct MapViewerView: View {
                     Text("Ukur Jarak: \(GeoMath.formatDistance(viewModel.totalMeasureDistanceMeters))")
                         .font(.caption.weight(.bold))
                         .foregroundColor(.white)
-                    Text("\(viewModel.measurePoints.count) titik • Ketuk peta untuk menambah")
+                    Text("\(viewModel.measurePoints.count) titik • Geser crosshair atau ketuk peta")
                         .font(.caption2)
                         .foregroundColor(.white.opacity(0.8))
                 }
                 Spacer()
+                if let cg = viewModel.crosshairGeo {
+                    Button("+ Titik") {
+                        viewModel.appendMeasurePoint(cg, fromMouse: false)
+                    }
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: 0x059669))
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+                }
                 if !viewModel.measurePoints.isEmpty {
                     Button {
-                        _ = viewModel.measurePoints.popLast()
+                        viewModel.undoMeasurePoint()
                     } label: {
                         Image(systemName: "arrow.uturn.backward.circle.fill")
                             .font(.title3)
@@ -1201,3 +1182,104 @@ private struct ExportOptionsSheet: View {
         .buttonStyle(.plain)
     }
 }
+
+// MARK: - Isolated Scroll-Safe 3-Dot Menu Sheet (Fixes iPhone Scroll-Jump on Live GPS/Compass Ticks)
+
+private struct MapMoreOptionsSheet: View {
+    let isOsmMap: Bool
+    let currentBasemap: OsmBasemapStyle
+    let onSelectBasemap: (OsmBasemapStyle) -> Void
+    let onLocationSource: () -> Void
+    let onHandoff: () -> Void
+    let onArStakeout: () -> Void
+    let onLidar: () -> Void
+    let onUnsafeRadius: () -> Void
+    let onTheme: () -> Void
+    let onSharePdf: () -> Void
+    let onMapInfo: () -> Void
+    let onExportKmz: () -> Void
+    let onCalibrate: () -> Void
+    let onAbout: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Navigasi & Lapangan") {
+                    Button(action: onLocationSource) {
+                        Label("Sumber Lokasi", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+                    Button(action: onHandoff) {
+                        Label("Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")
+                    }
+                    Button(action: onArStakeout) {
+                        Label("AR Stakeout", systemImage: "arkit")
+                    }
+                    if AMMDeviceCapabilities.supportsLidar {
+                        Button(action: onLidar) {
+                            Label("LiDAR Slope & Volume", systemImage: "cube.transparent")
+                        }
+                    }
+                    Button(action: onUnsafeRadius) {
+                        Label("Tambah Radius Tidak Aman", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundColor(Color(hex: 0xDC2626))
+                    }
+                }
+
+                if isOsmMap {
+                    Section("Peta Dasar") {
+                        ForEach(OsmBasemapStyle.allCases, id: \.self) { style in
+                            Button {
+                                onSelectBasemap(style)
+                            } label: {
+                                HStack {
+                                    Text(style.label)
+                                    Spacer()
+                                    if currentBasemap == style {
+                                        Image(systemName: "checkmark")
+                                            .foregroundColor(Color(hex: 0x059669))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("Peta & Tampilan") {
+                    Button(action: onTheme) {
+                        Label("Tema Tampilan", systemImage: "circle.lefthalf.filled")
+                    }
+                    if !isOsmMap {
+                        Button(action: onSharePdf) {
+                            Label("Bagikan Peta PDF", systemImage: "square.and.arrow.up")
+                        }
+                        Button(action: onCalibrate) {
+                            Label("Kalibrasi 2-Titik", systemImage: "viewfinder")
+                        }
+                    }
+                    Button(action: onMapInfo) {
+                        Label("Info Peta", systemImage: "info.circle")
+                    }
+                    Button(action: onExportKmz) {
+                        Label("Ekspor KMZ (Kompatibel Avenza)", systemImage: "doc.zipper")
+                    }
+                }
+
+                Section {
+                    Button(action: onAbout) {
+                        Label("Tentang Aplikasi", systemImage: "building.2")
+                    }
+                }
+            }
+            .navigationTitle("Menu Peta")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tutup") { dismiss() }
+                }
+            }
+        }
+    }
+}
+

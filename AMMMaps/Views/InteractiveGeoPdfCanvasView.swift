@@ -29,6 +29,9 @@ struct InteractiveGeoPdfCanvasView: View {
     var showLabels: Bool = true
     var hillshadeOverlay: UIImage? = nil
     var hillshadeOpacity: Double = 0.55
+    var hazardZones: [HazardZone] = []
+    var mouseSnappingEnabled: Bool = false
+    var pencilFreehandEnabled: Bool = false
 
     let onCrosshairChanged: (GeoPoint?, PagePoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
@@ -40,6 +43,10 @@ struct InteractiveGeoPdfCanvasView: View {
     var onDigitizedFeatureTapped: ((DigitizedFeature) -> Void)? = nil
     var onZoomChanged: ((Double) -> Void)? = nil
     var onPlacemarkMoved: ((UserPlacemark, PagePoint) -> Void)? = nil
+    var onMetersPerPointChanged: ((Double?) -> Void)? = nil
+    var snapCandidateProvider: ((GeoPoint) -> GeoPoint?)? = nil
+    var onMouseSnapTapGeo: ((GeoPoint) -> Void)? = nil
+    var onPencilFreehandCompleted: (([GeoPoint]) -> Void)? = nil
 
     @State private var baseImage: UIImage? = nil
     @State private var highResTile: HighResPdfTile? = nil
@@ -53,9 +60,14 @@ struct InteractiveGeoPdfCanvasView: View {
     @State private var canvasSize: CGSize = .zero
     @State private var draggingPlacemark: UserPlacemark? = nil
     @State private var dragPinScreenPos: CGPoint? = nil
+    @State private var hoveredSnapScreenPt: CGPoint? = nil
 
     private let minScale: CGFloat = 0.8
     private let maxScale: CGFloat = 25.0
+
+    private var isInteractiveDrawingMode: Bool {
+        toolMode == .digitizePoint || toolMode == .digitizeLine || toolMode == .digitizePolygon || toolMode == .measureDistance
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -72,6 +84,45 @@ struct InteractiveGeoPdfCanvasView: View {
                 .simultaneousGesture(singleTapGesture)
                 .simultaneousGesture(longPressGesture)
 
+                // Mouse-only Snapping overlay (only intercepts indirectPointer mouse clicks/hover; finger passes through)
+                if mouseSnappingEnabled && isInteractiveDrawingMode && map.transform.isGeoreferenced {
+                    MousePointerInputTracker(
+                        isActive: true,
+                        onMouseHover: { screenPt in
+                            guard let pt = screenPt else {
+                                hoveredSnapScreenPt = nil
+                                return
+                            }
+                            let pp = screenToPage(pt, size: canvasSize)
+                            if let g = map.transform.pageToGeo(x: pp.x, y: pp.y),
+                               let snapped = snapCandidateProvider?(g) {
+                                hoveredSnapScreenPt = geoToScreen(snapped, size: canvasSize)
+                            } else {
+                                hoveredSnapScreenPt = nil
+                            }
+                        },
+                        onMouseClick: { screenPt in
+                            let pp = screenToPage(screenPt, size: canvasSize)
+                            if let g = map.transform.pageToGeo(x: pp.x, y: pp.y) {
+                                onMouseSnapTapGeo?(g)
+                            }
+                        }
+                    )
+                }
+
+                // Apple Pencil-only Freehand Sketch overlay (strict palm & finger rejection!)
+                if pencilFreehandEnabled && map.transform.isGeoreferenced {
+                    ApplePencilFreehandOverlay(isEnabled: true) { screenPts in
+                        let geoPts = screenPts.compactMap { pt -> GeoPoint? in
+                            let pp = screenToPage(pt, size: canvasSize)
+                            return map.transform.pageToGeo(x: pp.x, y: pp.y)
+                        }
+                        if geoPts.count >= 2 {
+                            onPencilFreehandCompleted?(geoPts)
+                        }
+                    }
+                }
+
                 if baseImage == nil {
                     VStack(spacing: 10) {
                         ProgressView()
@@ -85,10 +136,15 @@ struct InteractiveGeoPdfCanvasView: View {
             .onAppear {
                 canvasSize = geo.size
                 loadBasePdf()
+                emitMetersPerPoint(size: geo.size)
             }
             .onChange(of: geo.size) { newSize in
                 canvasSize = newSize
                 emitCrosshair(size: newSize)
+                emitMetersPerPoint(size: newSize)
+            }
+            .onChange(of: scale) { _ in
+                emitMetersPerPoint(size: canvasSize)
             }
             .onChange(of: map.id) { _ in
                 scale = 1.0
@@ -221,6 +277,11 @@ struct InteractiveGeoPdfCanvasView: View {
             drawMeasureOverlay(context: &context, size: size)
         }
 
+        // Unsafe Radius Zones (translucent red circle + dashed perimeter + center pin + label)
+        if !hazardZones.isEmpty && map.transform.isGeoreferenced {
+            drawHazardZones(context: &context, size: size)
+        }
+
         // Stakeout line & pulsing target reticle
         if let target = stakeoutTarget, map.transform.isGeoreferenced {
             drawStakeoutOverlay(context: &context, size: size, target: target)
@@ -228,6 +289,15 @@ struct InteractiveGeoPdfCanvasView: View {
 
         // User placemarks (with 42 proportional Avenza PNG icons)
         drawPlacemarks(context: &context, size: size)
+
+        // Mouse Snapping magnet highlight ring
+        if let snapPt = hoveredSnapScreenPt {
+            let outer = Path(ellipseIn: CGRect(x: snapPt.x - 13, y: snapPt.y - 13, width: 26, height: 26))
+            context.fill(outer, with: .color(Color(hex: 0x10B981, alpha: 0.25)))
+            context.stroke(outer, with: .color(Color(hex: 0x10B981)), lineWidth: 2.2)
+            let dot = Path(ellipseIn: CGRect(x: snapPt.x - 3.5, y: snapPt.y - 3.5, width: 7, height: 7))
+            context.fill(dot, with: .color(Color(hex: 0x34D399)))
+        }
 
         // Live GPS dot + accuracy halo
         if let gpsGeo = gpsState.geoPoint, let gpsPt = geoToScreen(gpsGeo, size: size) {
@@ -237,6 +307,47 @@ struct InteractiveGeoPdfCanvasView: View {
         // Center Crosshair when in Drop-Pin, Measure, Calibration, or Digitizing mode
         if toolMode != .normal {
             drawCrosshair(context: &context, size: size)
+        }
+    }
+
+    private func emitMetersPerPoint(size: CGSize) {
+        guard map.transform.isGeoreferenced, size.width > 20, size.height > 20 else {
+            onMetersPerPointChanged?(nil)
+            return
+        }
+        let p1 = screenToPage(CGPoint(x: size.width / 2 - 40, y: size.height / 2), size: size)
+        let p2 = screenToPage(CGPoint(x: size.width / 2 + 40, y: size.height / 2), size: size)
+        if let g1 = map.transform.pageToGeo(x: p1.x, y: p1.y),
+           let g2 = map.transform.pageToGeo(x: p2.x, y: p2.y) {
+            onMetersPerPointChanged?(GeoMath.distanceMeters(g1, g2) / 80.0)
+        } else {
+            onMetersPerPointChanged?(nil)
+        }
+    }
+
+    private func drawHazardZones(context: inout GraphicsContext, size: CGSize) {
+        for hz in hazardZones where hz.isEnabled {
+            guard let c = hz.center, let cPt = geoToScreen(c, size: size) else { continue }
+            let edgeGeo = GeoPoint(latitude: c.latitude + hz.radiusMeters / 111320.0, longitude: c.longitude)
+            guard let ePt = geoToScreen(edgeGeo, size: size) else { continue }
+            let rad = max(14.0, hypot(ePt.x - cPt.x, ePt.y - cPt.y))
+            let circle = Path(ellipseIn: CGRect(x: cPt.x - rad, y: cPt.y - rad, width: rad * 2, height: rad * 2))
+            context.fill(circle, with: .color(Color(hex: 0xDC2626, alpha: 0.22)))
+            context.stroke(circle, with: .color(Color(hex: 0xEF4444)), style: StrokeStyle(lineWidth: 2.4, dash: [8, 6]))
+
+            let pinOuter = Path(ellipseIn: CGRect(x: cPt.x - 5.5, y: cPt.y - 5.5, width: 11, height: 11))
+            context.fill(pinOuter, with: .color(.white))
+            let pinInner = Path(ellipseIn: CGRect(x: cPt.x - 3.5, y: cPt.y - 3.5, width: 7, height: 7))
+            context.fill(pinInner, with: .color(Color(hex: 0xDC2626)))
+
+            let rTxt = hz.radiusMeters < 1.0 ? String(format: "%.0f cm", hz.radiusMeters * 100.0) : "\(Int(hz.radiusMeters)) m"
+            let lbl = Text("⚠ \(hz.name) (\(rTxt))").font(.system(size: 11, weight: .bold)).foregroundColor(.white)
+            let res = context.resolve(lbl)
+            let sz = res.measure(in: CGSize(width: 220, height: 22))
+            let ly = max(32, cPt.y - rad - 12)
+            let rect = CGRect(x: cPt.x - sz.width / 2 - 6, y: ly - sz.height / 2 - 2, width: sz.width + 12, height: sz.height + 4)
+            context.fill(Path(roundedRect: rect, cornerRadius: 6), with: .color(Color(hex: 0xB91C1C, alpha: 0.90)))
+            context.draw(res, at: CGPoint(x: cPt.x, y: ly), anchor: .center)
         }
     }
 

@@ -1458,8 +1458,8 @@ final class MapViewModel: ObservableObject {
         scheduleHandoffBroadcast()
     }
 
-    func appendDigitizeVertex(_ geo: GeoPoint) {
-        let resolved = snapToNearestVertexIfEnabled(geo)
+    func appendDigitizeVertex(_ geo: GeoPoint, fromMouse: Bool = false) {
+        let resolved = fromMouse ? snapToNearestVertexIfEnabled(geo) : geo
         if toolMode == .digitizePoint {
             digitizeDraftVertices = [resolved]
             finishDigitizingToEditor()
@@ -1469,9 +1469,20 @@ final class MapViewModel: ObservableObject {
         scheduleHandoffBroadcast()
     }
 
-    func snapToNearestVertexIfEnabled(_ raw: GeoPoint, thresholdMeters: Double = 6.0) -> GeoPoint {
-        guard isIPadDevice && vertexSnappingEnabled else { return raw }
-        var best = raw
+    func appendMeasurePoint(_ geo: GeoPoint, fromMouse: Bool = false) {
+        let resolved = fromMouse ? snapToNearestVertexIfEnabled(geo) : geo
+        measurePoints.append(resolved)
+    }
+
+    func undoMeasurePoint() {
+        guard !measurePoints.isEmpty else { return }
+        measurePoints.removeLast()
+    }
+
+    /// Finds the nearest snap candidate (placemark, digitized vertex, or draft vertex) for Mouse Snapping preview & click.
+    func nearestSnapTarget(for raw: GeoPoint, thresholdMeters: Double = 14.0) -> GeoPoint? {
+        guard isIPadDevice && vertexSnappingEnabled else { return nil }
+        var best: GeoPoint? = nil
         var bestDist = thresholdMeters
         for pm in placemarks {
             let p = GeoPoint(latitude: pm.latitude, longitude: pm.longitude, altitude: pm.altitude)
@@ -1484,10 +1495,43 @@ final class MapViewModel: ObservableObject {
                 if d < bestDist { bestDist = d; best = p }
             }
         }
-        if best != raw {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        for p in digitizeDraftVertices {
+            let d = GeoMath.distanceMeters(raw, p)
+            if d < bestDist { bestDist = d; best = p }
         }
         return best
+    }
+
+    func snapToNearestVertexIfEnabled(_ raw: GeoPoint, thresholdMeters: Double = 14.0) -> GeoPoint {
+        if let snapped = nearestSnapTarget(for: raw, thresholdMeters: thresholdMeters) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            return snapped
+        }
+        return raw
+    }
+
+    /// Converts a completed Apple Pencil-only freehand stroke into a digitized polyline or polygon.
+    func completePencilFreehandStroke(_ geoPoints: [GeoPoint]) {
+        guard isIPadDevice && freehandSketchEnabled && geoPoints.count >= 2 else { return }
+        if toolMode != .digitizeLine && toolMode != .digitizePolygon {
+            toolMode = geoPoints.count >= 4 ? .digitizePolygon : .digitizeLine
+        }
+        // Simplify dense Pencil vertices to keep geometry clean
+        var simplified: [GeoPoint] = [geoPoints[0]]
+        for pt in geoPoints.dropFirst() {
+            if let last = simplified.last, GeoMath.distanceMeters(last, pt) >= 0.4 {
+                simplified.append(pt)
+            }
+        }
+        if simplified.count < 2, let last = geoPoints.last {
+            simplified.append(last)
+        }
+        digitizeDraftVertices = simplified
+        if toolMode == .digitizePolygon && simplified.count < 3 {
+            toolMode = .digitizeLine
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        finishDigitizingToEditor()
     }
 
     func undoDigitizeVertex() {
@@ -1783,15 +1827,15 @@ final class MapViewModel: ObservableObject {
 
     func toggleVertexSnapping() {
         vertexSnappingEnabled.toggle()
-        showToast(vertexSnappingEnabled ? "Vertex Snapping: Aktif" : "Vertex Snapping: Nonaktif")
+        showToast(vertexSnappingEnabled ? "Snapping (Mouse): Aktif" : "Snapping (Mouse): Nonaktif")
     }
 
     func toggleFreehandSketch() {
         freehandSketchEnabled.toggle()
         if freehandSketchEnabled && toolMode == .normal {
-            startDigitize(.polygon)
+            toolMode = .digitizePolygon
         }
-        showToast(freehandSketchEnabled ? "Sketsa Freehand: Aktif" : "Sketsa Freehand: Nonaktif")
+        showToast(freehandSketchEnabled ? "Sketsa Freehand (Apple Pencil): Aktif" : "Sketsa Freehand: Nonaktif")
     }
 
     func toggleUnsafeRadiusMute() {
@@ -1804,12 +1848,19 @@ final class MapViewModel: ObservableObject {
     private func startUnsafeRadiusRepeatingLoop() {
         unsafeRadiusAlertTask?.cancel()
         unsafeRadiusAlertTask = Task { [weak self] in
+            var tick = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_200_000_000)
+                try? await Task.sleep(nanoseconds: 1_150_000_000)
+                tick += 1
                 await MainActor.run {
                     guard let self else { return }
-                    if let alert = self.geofenceAlert, alert.isInside, !self.unsafeRadiusMuted {
-                        LiveActivityBannerService.shared.triggerUnsafeRadiusAlert()
+                    let hasEnabled = self.hazardZones.contains(where: \.isEnabled)
+                    if hasEnabled, let alert = self.geofenceAlert, alert.isInside, !self.unsafeRadiusMuted {
+                        if tick % 4 == 0 {
+                            LiveActivityBannerService.shared.triggerUnsafeRadiusAlert()
+                        } else {
+                            LiveActivityBannerService.shared.triggerPanicVibrationBurst()
+                        }
                     }
                 }
             }
@@ -1827,22 +1878,33 @@ final class MapViewModel: ObservableObject {
             LiveActivityBannerService.shared.updateStakeoutBanner(label: st.label, distanceMeters: dist, bearingDeg: brg)
         }
 
-        // 2. Live Unsafe Radius evaluation + immediate TTS & vibration on entry
-        if !hazardZones.isEmpty {
+        // 2. Instant Unsafe Radius evaluation
+        reEvaluateHazardZonesNow(gps: gps)
+    }
+
+    func reEvaluateHazardZonesNow(gps: GpsLocationState? = nil) {
+        let g = gps ?? gpsState
+        let activeZones = hazardZones.filter(\.isEnabled)
+        if g.hasFix, let lat = g.latitude, let lon = g.longitude, !activeZones.isEmpty {
+            let userGeo = GeoPoint(latitude: lat, longitude: lon, altitude: g.altitudeMeters)
             let prev = geofenceAlert
-            let alert = GeofenceHazardEngine.evaluate(userGeo: userGeo, zones: hazardZones, layers: kmlLayers)
+            let alert = GeofenceHazardEngine.evaluate(userGeo: userGeo, zones: activeZones, layers: kmlLayers)
             if alert != prev {
                 if prev?.isInside == true && alert?.isInside != true {
                     unsafeRadiusMuted = false
+                    LiveActivityBannerService.shared.stopUnsafeRadiusSpeech()
                 }
                 geofenceAlert = alert
                 if let a = alert, a.isInside, prev?.isInside != true, !unsafeRadiusMuted {
                     LiveActivityBannerService.shared.triggerUnsafeRadiusAlert()
                 }
             }
-        } else if geofenceAlert != nil {
-            geofenceAlert = nil
-            unsafeRadiusMuted = false
+        } else {
+            if geofenceAlert != nil || unsafeRadiusMuted {
+                geofenceAlert = nil
+                unsafeRadiusMuted = false
+            }
+            LiveActivityBannerService.shared.stopUnsafeRadiusSpeech()
         }
     }
 
@@ -1876,25 +1938,30 @@ final class MapViewModel: ObservableObject {
         showToast("Posisi pin diperbarui")
     }
 
-    // Radius Tidak Aman Controls
+    // Radius Tidak Aman Controls (instant re-evaluation & clear on delete/toggle)
     func addCircularHazardZoneAtCurrentFocus(name: String, kind: HazardZoneKind, radiusMeters: Double) {
         let center = gpsState.geoPoint ?? crosshairGeo ?? activeMap?.transform.centerGeo() ?? GeoPoint(latitude: -2.55, longitude: 118.0)
         hazardZones.append(HazardZone(name: name, kind: kind, center: center, radiusMeters: radiusMeters))
-        showToast("Radius tidak aman '\(name)' (\(Int(radiusMeters)) m) aktif")
+        reEvaluateHazardZonesNow()
+        let rTxt = radiusMeters < 1.0 ? String(format: "%.0f cm", radiusMeters * 100.0) : "\(Int(radiusMeters)) m"
+        showToast("Radius tidak aman '\(name)' (\(rTxt)) aktif")
     }
 
     func addLayerHazardZone(layer: KmlLayerRecord, kind: HazardZoneKind) {
         hazardZones.append(HazardZone(name: layer.name, kind: kind, sourceLayerId: layer.id))
+        reEvaluateHazardZonesNow()
         showToast("Layer '\(layer.name)' ditandai tidak aman")
     }
 
     func toggleHazardZone(id: String) {
         guard let i = hazardZones.firstIndex(where: { $0.id == id }) else { return }
         hazardZones[i].isEnabled.toggle()
+        reEvaluateHazardZonesNow()
     }
 
     func deleteHazardZone(id: String) {
         hazardZones.removeAll { $0.id == id }
+        reEvaluateHazardZonesNow()
     }
 
     // LiDAR Result -> Placemark

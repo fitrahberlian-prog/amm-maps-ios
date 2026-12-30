@@ -42,15 +42,10 @@ final class LiveActivityBannerService {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [stakeoutNotifId])
     }
 
-    /// Triggers long vibration burst + Indonesian TTS: "Anda berada di zona tidak aman".
+    /// Triggers intense panic vibration burst + Indonesian TTS: "Anda berada di zona tidak aman".
     func triggerUnsafeRadiusAlert() {
+        triggerPanicVibrationBurst()
         DispatchQueue.main.async {
-            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-                AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
-            }
-
             if self.speechSynthesizer.isSpeaking {
                 self.speechSynthesizer.stopSpeaking(at: .immediate)
             }
@@ -59,6 +54,24 @@ final class LiveActivityBannerService {
             utterance.rate = 0.50
             utterance.volume = 1.0
             self.speechSynthesizer.speak(utterance)
+        }
+    }
+
+    /// Rapid-fire triple-pulse panic vibration burst for Unsafe Radius warnings.
+    func triggerPanicVibrationBurst() {
+        DispatchQueue.main.async {
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            let heavy = UIImpactFeedbackGenerator(style: .heavy)
+            heavy.prepare()
+            heavy.impactOccurred(intensity: 1.0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                heavy.impactOccurred(intensity: 1.0)
+                AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+            }
         }
     }
 

@@ -21,6 +21,9 @@ struct InteractiveOsmMapView: View {
     var showDigitizedFeatures: Bool = true
     var digitizeDraftVertices: [GeoPoint] = []
     var showLabels: Bool = true
+    var hazardZones: [HazardZone] = []
+    var mouseSnappingEnabled: Bool = false
+    var pencilFreehandEnabled: Bool = false
 
     let onCrosshairChanged: (GeoPoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
@@ -31,6 +34,10 @@ struct InteractiveOsmMapView: View {
     var onDigitizedFeatureTapped: ((DigitizedFeature) -> Void)? = nil
     var onZoomChanged: ((Double) -> Void)? = nil
     var onPlacemarkMoved: ((UserPlacemark, GeoPoint) -> Void)? = nil
+    var onMetersPerPointChanged: ((Double?) -> Void)? = nil
+    var snapCandidateProvider: ((GeoPoint) -> GeoPoint?)? = nil
+    var onMouseSnapTapGeo: ((GeoPoint) -> Void)? = nil
+    var onPencilFreehandCompleted: (([GeoPoint]) -> Void)? = nil
 
     @ObservedObject private var tileManager = OsmTileManager.shared
 
@@ -43,8 +50,13 @@ struct InteractiveOsmMapView: View {
     @State private var didInitialize = false
     @State private var draggingPlacemark: UserPlacemark? = nil
     @State private var dragPinScreenPos: CGPoint? = nil
+    @State private var hoveredSnapScreenPt: CGPoint? = nil
 
     private let minZoom: Double = 3.0
+
+    private var isInteractiveDrawingMode: Bool {
+        toolMode == .digitizePoint || toolMode == .digitizeLine || toolMode == .digitizePolygon || toolMode == .measureDistance
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -62,6 +74,36 @@ struct InteractiveOsmMapView: View {
                 .simultaneousGesture(doubleTapGesture)
                 .simultaneousGesture(singleTapGesture)
                 .simultaneousGesture(longPressGesture)
+
+                if mouseSnappingEnabled && isInteractiveDrawingMode {
+                    MousePointerInputTracker(
+                        isActive: true,
+                        onMouseHover: { screenPt in
+                            guard let pt = screenPt else {
+                                hoveredSnapScreenPt = nil
+                                return
+                            }
+                            let g = screenToGeo(pt, size: canvasSize)
+                            if let snapped = snapCandidateProvider?(g) {
+                                hoveredSnapScreenPt = geoToScreen(snapped, size: canvasSize)
+                            } else {
+                                hoveredSnapScreenPt = nil
+                            }
+                        },
+                        onMouseClick: { screenPt in
+                            onMouseSnapTapGeo?(screenToGeo(screenPt, size: canvasSize))
+                        }
+                    )
+                }
+
+                if pencilFreehandEnabled {
+                    ApplePencilFreehandOverlay(isEnabled: true) { screenPts in
+                        let geoPts = screenPts.map { screenToGeo($0, size: canvasSize) }
+                        if geoPts.count >= 2 {
+                            onPencilFreehandCompleted?(geoPts)
+                        }
+                    }
+                }
             }
             .onAppear {
                 canvasSize = geo.size
@@ -69,9 +111,16 @@ struct InteractiveOsmMapView: View {
                     didInitialize = true
                     initializeCamera()
                 }
+                onMetersPerPointChanged?(ProjectionMath.metersPerPixel(lat: centerLat, zoom: zoom))
             }
             .onChange(of: geo.size) { newSize in
                 canvasSize = newSize
+            }
+            .onChange(of: zoom) { newZ in
+                onMetersPerPointChanged?(ProjectionMath.metersPerPixel(lat: centerLat, zoom: newZ))
+            }
+            .onChange(of: centerLat) { newLat in
+                onMetersPerPointChanged?(ProjectionMath.metersPerPixel(lat: newLat, zoom: zoom))
             }
             .onChange(of: map.id) { _ in
                 initializeCamera()
@@ -227,11 +276,23 @@ struct InteractiveOsmMapView: View {
             drawMeasureOverlay(context: &context, size: size)
         }
 
+        if !hazardZones.isEmpty {
+            drawHazardZones(context: &context, size: size)
+        }
+
         if let target = stakeoutTarget {
             drawStakeoutOverlay(context: &context, size: size, target: target)
         }
 
         drawPlacemarks(context: &context, size: size)
+
+        if let snapPt = hoveredSnapScreenPt {
+            let outer = Path(ellipseIn: CGRect(x: snapPt.x - 13, y: snapPt.y - 13, width: 26, height: 26))
+            context.fill(outer, with: .color(Color(hex: 0x10B981, alpha: 0.25)))
+            context.stroke(outer, with: .color(Color(hex: 0x10B981)), lineWidth: 2.2)
+            let dot = Path(ellipseIn: CGRect(x: snapPt.x - 3.5, y: snapPt.y - 3.5, width: 7, height: 7))
+            context.fill(dot, with: .color(Color(hex: 0x34D399)))
+        }
 
         if let gpsGeo = gpsState.geoPoint {
             drawGpsIndicator(context: &context, geo: gpsGeo, size: size)
@@ -239,6 +300,32 @@ struct InteractiveOsmMapView: View {
 
         if toolMode != .normal {
             drawCrosshair(context: &context, size: size)
+        }
+    }
+
+    private func drawHazardZones(context: inout GraphicsContext, size: CGSize) {
+        for hz in hazardZones where hz.isEnabled {
+            guard let c = hz.center else { continue }
+            let cPt = geoToScreen(c, size: size)
+            let ePt = geoToScreen(GeoPoint(latitude: c.latitude + hz.radiusMeters / 111320.0, longitude: c.longitude), size: size)
+            let rad = max(14.0, hypot(ePt.x - cPt.x, ePt.y - cPt.y))
+            let circle = Path(ellipseIn: CGRect(x: cPt.x - rad, y: cPt.y - rad, width: rad * 2, height: rad * 2))
+            context.fill(circle, with: .color(Color(hex: 0xDC2626, alpha: 0.22)))
+            context.stroke(circle, with: .color(Color(hex: 0xEF4444)), style: StrokeStyle(lineWidth: 2.4, dash: [8, 6]))
+
+            let pinOuter = Path(ellipseIn: CGRect(x: cPt.x - 5.5, y: cPt.y - 5.5, width: 11, height: 11))
+            context.fill(pinOuter, with: .color(.white))
+            let pinInner = Path(ellipseIn: CGRect(x: cPt.x - 3.5, y: cPt.y - 3.5, width: 7, height: 7))
+            context.fill(pinInner, with: .color(Color(hex: 0xDC2626)))
+
+            let rTxt = hz.radiusMeters < 1.0 ? String(format: "%.0f cm", hz.radiusMeters * 100.0) : "\(Int(hz.radiusMeters)) m"
+            let lbl = Text("⚠ \(hz.name) (\(rTxt))").font(.system(size: 11, weight: .bold)).foregroundColor(.white)
+            let res = context.resolve(lbl)
+            let sz = res.measure(in: CGSize(width: 220, height: 22))
+            let ly = max(32, cPt.y - rad - 12)
+            let rect = CGRect(x: cPt.x - sz.width / 2 - 6, y: ly - sz.height / 2 - 2, width: sz.width + 12, height: sz.height + 4)
+            context.fill(Path(roundedRect: rect, cornerRadius: 6), with: .color(Color(hex: 0xB91C1C, alpha: 0.90)))
+            context.draw(res, at: CGPoint(x: cPt.x, y: ly), anchor: .center)
         }
     }
 

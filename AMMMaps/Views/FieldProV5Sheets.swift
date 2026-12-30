@@ -10,8 +10,28 @@ struct UnsafeRadiusSheet: View {
 
     // Empty initial value so transparent placeholder ("Lereng Retak / Zona Blasting") disappears on typing!
     @State private var zoneName = ""
-    @State private var radiusM: Double = 300
+    @State private var radiusInput = "300"
+    @State private var unitIsCm = false
     @State private var kind: HazardZoneKind = .crackedSlope
+
+    private var parsedValue: Double {
+        Double(radiusInput.replacingOccurrences(of: ",", with: ".")) ?? 0.0
+    }
+
+    private var radiusMeters: Double {
+        let v = max(0.0, parsedValue)
+        return unitIsCm ? (v / 100.0) : v
+    }
+
+    private func formatRadius(_ m: Double) -> String {
+        if m < 1.0 {
+            return String(format: "%.0f cm", m * 100.0)
+        } else if m.truncatingRemainder(dividingBy: 1.0) == 0 {
+            return "\(Int(m)) m"
+        } else {
+            return String(format: "%.2f m", m)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -23,7 +43,7 @@ struct UnsafeRadiusSheet: View {
                                 .foregroundColor(.white)
                             Text(alert.isInside
                                  ? "ZONA TIDAK AMAN: \(alert.zoneName)"
-                                 : "\(Int(alert.distanceToEdgeMeters)) m dari \(alert.zoneName)")
+                                 : "\(formatRadius(alert.distanceToEdgeMeters)) dari \(alert.zoneName)")
                                 .font(.subheadline.weight(.bold))
                                 .foregroundColor(.white)
                             Spacer()
@@ -51,27 +71,70 @@ struct UnsafeRadiusSheet: View {
                             Text(k.label).tag(k)
                         }
                     }
-                    HStack {
-                        Text("Radius: \(Int(radiusM)) m").font(.subheadline.weight(.semibold))
-                        Spacer()
-                        ForEach([100.0, 300.0, 500.0], id: \.self) { r in
-                            Button("\(Int(r))m") { radiusM = r }
-                                .buttonStyle(.bordered)
-                                .tint(radiusM == r ? Color(hex: 0xDC2626) : .secondary)
+
+                    // Manual numeric input + m / cm selector
+                    HStack(spacing: 10) {
+                        TextField("Nilai radius", text: $radiusInput)
+                            .keyboardType(.decimalPad)
+                            .textFieldStyle(.roundedBorder)
+                        Picker("Satuan", selection: $unitIsCm) {
+                            Text("m").tag(false)
+                            Text("cm").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 108)
+                        .onChange(of: unitIsCm) { isCm in
+                            let v = parsedValue
+                            guard v > 0 else { return }
+                            if isCm {
+                                radiusInput = "\(Int(round(v * 100.0)))"
+                            } else {
+                                let m = v / 100.0
+                                radiusInput = m.truncatingRemainder(dividingBy: 1.0) == 0
+                                    ? "\(Int(m))"
+                                    : String(format: "%.2f", m)
+                            }
                         }
                     }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            let presets: [(String, Double, Bool)] = [
+                                ("50 cm", 50, true),
+                                ("10 m", 10, false),
+                                ("100 m", 100, false),
+                                ("300 m", 300, false),
+                                ("500 m", 500, false)
+                            ]
+                            ForEach(presets, id: \.0) { label, val, isCm in
+                                let targetM = isCm ? val / 100.0 : val
+                                Button(label) {
+                                    unitIsCm = isCm
+                                    radiusInput = "\(Int(val))"
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(abs(radiusMeters - targetM) < 0.005 ? Color(hex: 0xDC2626) : .secondary)
+                            }
+                        }
+                    }
+
                     Button {
+                        guard radiusMeters > 0 else { return }
                         let finalName = zoneName.trimmingCharacters(in: .whitespacesAndNewlines)
                         viewModel.addCircularHazardZoneAtCurrentFocus(
                             name: finalName.isEmpty ? kind.label : finalName,
                             kind: kind,
-                            radiusMeters: radiusM
+                            radiusMeters: radiusMeters
                         )
                         zoneName = ""
                     } label: {
-                        Label("Tambah Radius \(Int(radiusM)) m", systemImage: "plus.circle.fill")
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            radiusMeters > 0 ? "Tambah Radius \(formatRadius(radiusMeters))" : "Masukkan nilai radius",
+                            systemImage: "plus.circle.fill"
+                        )
+                        .frame(maxWidth: .infinity)
                     }
+                    .disabled(radiusMeters <= 0)
                     .buttonStyle(.borderedProminent)
                     .tint(Color(hex: 0xDC2626))
                 }
@@ -98,7 +161,7 @@ struct UnsafeRadiusSheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(z.name).font(.subheadline.weight(.bold))
-                                    Text(z.center != nil ? "\(z.kind.label) • \(Int(z.radiusMeters)) m" : z.kind.label)
+                                    Text(z.center != nil ? "\(z.kind.label) • \(formatRadius(z.radiusMeters))" : z.kind.label)
                                         .font(.caption)
                                         .foregroundColor(.secondary)
                                 }

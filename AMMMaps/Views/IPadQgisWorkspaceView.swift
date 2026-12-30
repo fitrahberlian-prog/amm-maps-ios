@@ -33,7 +33,6 @@ struct IPadQgisWorkspaceView: View {
     @State private var showCrossSectionSheet = false
     @State private var showCutFillSheet = false
     @State private var showDrillholeSheet = false
-    @State private var showPrintReportSheet = false
     @State private var showArStakeoutSheet = false
     @State private var showLidarSheet = false
     @State private var showGeofenceSheet = false
@@ -41,6 +40,7 @@ struct IPadQgisWorkspaceView: View {
 
     @State private var zoomCommand: MapZoomCommand? = nil
     @State private var latestCrosshairPagePoint = PagePoint(x: 0.5, y: 0.5)
+    @State private var liveMetersPerPoint: Double? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,7 +57,6 @@ struct IPadQgisWorkspaceView: View {
                 onOpenCrossSection: { showCrossSectionSheet = true },
                 onOpenCutFill: { showCutFillSheet = true },
                 onOpenDrillhole: { showDrillholeSheet = true },
-                onOpenPrintReport: { showPrintReportSheet = true },
                 onOpenArStakeout: { showArStakeoutSheet = true },
                 onOpenLidar: { showLidarSheet = true },
                 onOpenGeofence: { showGeofenceSheet = true },
@@ -114,6 +113,7 @@ struct IPadQgisWorkspaceView: View {
             IPadQgisBottomStatusBar(
                 viewModel: viewModel,
                 isDark: isDark,
+                metersPerPoint: liveMetersPerPoint,
                 onTapUtmZone: { showUtmZoneSheet = true },
                 onTapElevation: { showElevationSheet = true },
                 onTapLocationSource: { showLocationSourceSheet = true },
@@ -147,7 +147,6 @@ struct IPadQgisWorkspaceView: View {
             showCrossSectionSheet: $showCrossSectionSheet,
             showCutFillSheet: $showCutFillSheet,
             showDrillholeSheet: $showDrillholeSheet,
-            showPrintReportSheet: $showPrintReportSheet,
             showArStakeoutSheet: $showArStakeoutSheet,
             showLidarSheet: $showLidarSheet,
             showGeofenceSheet: $showGeofenceSheet
@@ -222,7 +221,7 @@ struct IPadQgisWorkspaceView: View {
                         isDark: isDark,
                         latestCrosshairPagePoint: latestCrosshairPagePoint
                     )
-                    .frame(maxWidth: 580)
+                    .frame(maxWidth: 620)
                 }
 
                 HStack {
@@ -237,20 +236,25 @@ struct IPadQgisWorkspaceView: View {
                 Spacer()
 
                 HStack(alignment: .bottom, spacing: 12) {
-                    if let target = viewModel.stakeoutTarget {
-                        StakeoutHudCard(
-                            target: target,
-                            originGeo: viewModel.gpsState.geoPoint ?? viewModel.crosshairGeo,
-                            usingGpsOrigin: viewModel.gpsState.geoPoint != nil,
-                            utmZonePref: viewModel.selectedUtmZone,
-                            isDark: isDark,
-                            headingDeg: viewModel.gpsState.bearing,
-                            onFocus: { viewModel.focusOnStakeoutTarget() },
-                            onSavePoint: { viewModel.saveStakeoutAsPlacemark() },
-                            onEditTarget: { showStakeoutSheet = true },
-                            onClose: { viewModel.clearStakeout() }
-                        )
-                        .frame(maxWidth: 420)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let mpp = liveMetersPerPoint, mpp > 0, mpp.isFinite {
+                            CartographicScaleBarView(metersPerPoint: mpp, isDark: isDark)
+                        }
+                        if let target = viewModel.stakeoutTarget {
+                            StakeoutHudCard(
+                                target: target,
+                                originGeo: viewModel.gpsState.geoPoint ?? viewModel.crosshairGeo,
+                                usingGpsOrigin: viewModel.gpsState.geoPoint != nil,
+                                utmZonePref: viewModel.selectedUtmZone,
+                                isDark: isDark,
+                                headingDeg: viewModel.gpsState.bearing,
+                                onFocus: { viewModel.focusOnStakeoutTarget() },
+                                onSavePoint: { viewModel.saveStakeoutAsPlacemark() },
+                                onEditTarget: { showStakeoutSheet = true },
+                                onClose: { viewModel.clearStakeout() }
+                            )
+                            .frame(maxWidth: 420)
+                        }
                     }
                     Spacer()
                     canvasFabColumn
@@ -281,6 +285,9 @@ struct IPadQgisWorkspaceView: View {
                 showDigitizedFeatures: viewModel.showDigitizedFeatures,
                 digitizeDraftVertices: viewModel.digitizeDraftVertices,
                 showLabels: viewModel.showMapLabels,
+                hazardZones: viewModel.hazardZones,
+                mouseSnappingEnabled: viewModel.vertexSnappingEnabled,
+                pencilFreehandEnabled: viewModel.freehandSketchEnabled,
                 onCrosshairChanged: { geo in
                     viewModel.crosshairGeo = geo
                     viewModel.scheduleHandoffBroadcast()
@@ -295,10 +302,10 @@ struct IPadQgisWorkspaceView: View {
                     viewModel.beginNewPlacemark(at: geo)
                 },
                 onMeasureTapGeo: { geo in
-                    viewModel.measurePoints.append(geo)
+                    viewModel.appendMeasurePoint(geo, fromMouse: false)
                 },
                 onDigitizeTapGeo: { geo in
-                    viewModel.appendDigitizeVertex(geo)
+                    viewModel.appendDigitizeVertex(geo, fromMouse: false)
                 },
                 onDigitizedFeatureTapped: { feat in
                     viewModel.selectedDigitizedFeature = feat
@@ -309,6 +316,22 @@ struct IPadQgisWorkspaceView: View {
                 },
                 onPlacemarkMoved: { pm, newGeo in
                     viewModel.movePlacemarkOnOsm(pm, to: newGeo)
+                },
+                onMetersPerPointChanged: { mpp in
+                    liveMetersPerPoint = mpp
+                },
+                snapCandidateProvider: { raw in
+                    viewModel.nearestSnapTarget(for: raw)
+                },
+                onMouseSnapTapGeo: { geo in
+                    if viewModel.toolMode == .measureDistance {
+                        viewModel.appendMeasurePoint(geo, fromMouse: true)
+                    } else {
+                        viewModel.appendDigitizeVertex(geo, fromMouse: true)
+                    }
+                },
+                onPencilFreehandCompleted: { pts in
+                    viewModel.completePencilFreehandStroke(pts)
                 }
             )
         } else {
@@ -331,6 +354,9 @@ struct IPadQgisWorkspaceView: View {
                 showLabels: viewModel.showMapLabels,
                 hillshadeOverlay: viewModel.showHillshade ? viewModel.activeHillshadeImage : nil,
                 hillshadeOpacity: viewModel.hillshadeOpacity,
+                hazardZones: viewModel.hazardZones,
+                mouseSnappingEnabled: viewModel.vertexSnappingEnabled,
+                pencilFreehandEnabled: viewModel.freehandSketchEnabled,
                 onCrosshairChanged: { geo, pp in
                     viewModel.crosshairGeo = geo
                     latestCrosshairPagePoint = pp
@@ -346,13 +372,13 @@ struct IPadQgisWorkspaceView: View {
                     viewModel.beginNewPlacemark(at: geo, pagePoint: pp)
                 },
                 onMeasureTap: { geo in
-                    viewModel.measurePoints.append(geo)
+                    viewModel.appendMeasurePoint(geo, fromMouse: false)
                 },
                 onCalibrateTap: { pp in
                     viewModel.recordCalibrationPagePoint(pp)
                 },
                 onDigitizeTapGeo: { geo in
-                    viewModel.appendDigitizeVertex(geo)
+                    viewModel.appendDigitizeVertex(geo, fromMouse: false)
                 },
                 onDigitizedFeatureTapped: { feat in
                     viewModel.selectedDigitizedFeature = feat
@@ -363,6 +389,22 @@ struct IPadQgisWorkspaceView: View {
                 },
                 onPlacemarkMoved: { pm, newPage in
                     viewModel.movePlacemarkOnPdf(pm, to: newPage)
+                },
+                onMetersPerPointChanged: { mpp in
+                    liveMetersPerPoint = mpp
+                },
+                snapCandidateProvider: { raw in
+                    viewModel.nearestSnapTarget(for: raw)
+                },
+                onMouseSnapTapGeo: { geo in
+                    if viewModel.toolMode == .measureDistance {
+                        viewModel.appendMeasurePoint(geo, fromMouse: true)
+                    } else {
+                        viewModel.appendDigitizeVertex(geo, fromMouse: true)
+                    }
+                },
+                onPencilFreehandCompleted: { pts in
+                    viewModel.completePencilFreehandStroke(pts)
                 }
             )
         }
@@ -452,7 +494,6 @@ private struct IPadQgisTopRibbon: View {
     let onOpenCrossSection: () -> Void
     let onOpenCutFill: () -> Void
     let onOpenDrillhole: () -> Void
-    let onOpenPrintReport: () -> Void
     let onOpenArStakeout: () -> Void
     let onOpenLidar: () -> Void
     let onOpenGeofence: () -> Void
@@ -486,18 +527,14 @@ private struct IPadQgisTopRibbon: View {
             Button {
                 viewModel.closeActiveMap()
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 14, weight: .bold))
-                    Text("Pustaka")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
             }
+            .help("Kembali ke Pustaka")
 
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { showLeftDrawer.toggle() }
@@ -505,11 +542,11 @@ private struct IPadQgisTopRibbon: View {
                 Image(systemName: "sidebar.left")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(showLeftDrawer ? Color(hex: 0x6EE7B7) : .white.opacity(0.8))
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .background(Color.white.opacity(showLeftDrawer ? 0.16 : 0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
-            .help("Tampilkan / Sembunyikan Panel Layer")
+            .help("Panel Layer")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(map.name)
@@ -532,45 +569,45 @@ private struct IPadQgisTopRibbon: View {
     }
 
     private var digitizeToolGroup: some View {
-        HStack(spacing: 5) {
-            ribbonBtn(
+        HStack(spacing: 6) {
+            ribbonIconBtn(
                 icon: "mappin.and.ellipse",
-                title: "Titik",
+                tooltip: "Digitasi Titik",
                 active: viewModel.toolMode == .digitizePoint
             ) {
                 if viewModel.toolMode == .digitizePoint { viewModel.cancelDigitizing() }
                 else { viewModel.startDigitize(.point) }
             }
 
-            ribbonBtn(
+            ribbonIconBtn(
                 icon: "scribble.variable",
-                title: "Garis",
+                tooltip: "Digitasi Garis",
                 active: viewModel.toolMode == .digitizeLine
             ) {
                 if viewModel.toolMode == .digitizeLine { viewModel.cancelDigitizing() }
                 else { viewModel.startDigitize(.polyline) }
             }
 
-            ribbonBtn(
+            ribbonIconBtn(
                 icon: "hexagon",
-                title: "Poligon",
+                tooltip: "Digitasi Poligon",
                 active: viewModel.toolMode == .digitizePolygon
             ) {
                 if viewModel.toolMode == .digitizePolygon { viewModel.cancelDigitizing() }
                 else { viewModel.startDigitize(.polygon) }
             }
 
-            ribbonBtn(
+            ribbonIconBtn(
                 icon: "plus.circle",
-                title: "Pin",
+                tooltip: "Tambah Pin",
                 active: viewModel.toolMode == .dropPinCrosshair
             ) {
                 viewModel.toolMode = (viewModel.toolMode == .dropPinCrosshair) ? .normal : .dropPinCrosshair
             }
 
-            ribbonBtn(
+            ribbonIconBtn(
                 icon: "ruler",
-                title: "Ukur",
+                tooltip: "Ukur Jarak",
                 active: viewModel.toolMode == .measureDistance
             ) {
                 if viewModel.toolMode == .measureDistance {
@@ -582,9 +619,9 @@ private struct IPadQgisTopRibbon: View {
                 }
             }
 
-            ribbonBtn(
+            ribbonIconBtn(
                 icon: "scope",
-                title: "Stakeout",
+                tooltip: "Stakeout",
                 active: viewModel.stakeoutTarget != nil,
                 activeColor: AMMTheme.stakeoutOrange
             ) {
@@ -594,7 +631,7 @@ private struct IPadQgisTopRibbon: View {
     }
 
     private var gisActionsGroup: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Menu {
                 Button(action: onImportVector) {
                     Label("Impor Vektor & 3D (00T, BMF, STR, DTM, MDL, GPKG, SHP, CSV, DXF, KMZ)", systemImage: "cube.transparent")
@@ -607,18 +644,14 @@ private struct IPadQgisTopRibbon: View {
                     Label("Buka Proyek QGIS (.qgs / .qgz)", systemImage: "folder.badge.gearshape")
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "doc.badge.plus")
-                        .font(.system(size: 13, weight: .bold))
-                    Text("Impor")
-                        .font(.caption.weight(.bold))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color(hex: 0x059669))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                Image(systemName: "doc.badge.plus")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color(hex: 0x059669))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
             }
+            .help("Impor Data")
 
             Menu {
                 Button(action: onOpenCrossSection) {
@@ -630,107 +663,78 @@ private struct IPadQgisTopRibbon: View {
                 Button(action: onOpenDrillhole) {
                     Label("3D Drillhole", systemImage: "cylinder.split.1x2.fill")
                 }
-                Button(action: onOpenPrintReport) {
-                    Label("Cetak Laporan PDF", systemImage: "printer.fill")
-                }
                 Divider()
                 Button {
                     viewModel.toggleVertexSnapping()
                 } label: {
-                    Label(viewModel.vertexSnappingEnabled ? "Vertex Snapping: Aktif" : "Vertex Snapping: Nonaktif",
+                    Label(viewModel.vertexSnappingEnabled ? "Snapping: Aktif (Mouse)" : "Snapping (Mouse)",
                           systemImage: "magnet")
                 }
                 Button {
                     viewModel.toggleFreehandSketch()
                 } label: {
-                    Label(viewModel.freehandSketchEnabled ? "Sketsa Freehand: Aktif" : "Sketsa Freehand: Nonaktif",
+                    Label(viewModel.freehandSketchEnabled ? "Sketsa Freehand: Aktif (Pencil)" : "Sketsa Freehand (Pencil)",
                           systemImage: "pencil.tip.crop.circle")
                 }
                 Divider()
                 Button(action: onOpenArStakeout) {
                     Label("AR Stakeout", systemImage: "arkit")
                 }
-                Button(action: onOpenLidar) {
-                    Label("LiDAR Slope & Volume", systemImage: "cube.transparent")
+                if AMMDeviceCapabilities.supportsLidar {
+                    Button(action: onOpenLidar) {
+                        Label("LiDAR Slope & Volume", systemImage: "cube.transparent")
+                    }
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .bold))
-                    Text("Alat Analisis")
-                        .font(.caption2.weight(.bold))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Color(hex: 0x7C3AED))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                Image(systemName: "wrench.and.screwdriver.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color(hex: 0x7C3AED))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
             }
+            .help("Toolbox Analisis")
 
             if map.isRasterTiff {
-                ribbonBtn(
+                ribbonIconBtn(
                     icon: "mountain.2.fill",
-                    title: "Terrain",
+                    tooltip: "Terrain",
                     active: viewModel.showHillshade,
                     activeColor: Color(hex: 0xB45309),
                     action: onOpenTerrainAnalysis
                 )
             }
 
-            ribbonBtn(
-                icon: viewModel.showMapLabels ? "tag.fill" : "tag.slash",
-                title: "Label",
-                active: viewModel.showMapLabels,
-                activeColor: Color(hex: 0x0284C7)
-            ) {
-                viewModel.toggleMapLabels()
-            }
-
             Button(action: onOpenExport) {
-                HStack(spacing: 4) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Ekspor")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
             }
+            .help("Ekspor")
         }
     }
 
     private var trailingControlsGroup: some View {
         HStack(spacing: 6) {
-            Button(action: onOpenHandoff) {
-                HStack(spacing: 4) {
-                    Image(systemName: "ipad.and.iphone")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(handoffManager.isBroadcasting ? "Handoff" : "Continuity")
-                        .font(.caption2.weight(.bold))
-                }
-                .foregroundColor(handoffManager.isBroadcasting ? Color(hex: 0x6EE7B7) : .white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(handoffManager.isBroadcasting ? Color(hex: 0x065F46) : Color.white.opacity(0.14))
-                .clipShape(Capsule())
-            }
-
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { showRightDrawer.toggle() }
             } label: {
                 Image(systemName: "tablecells")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(showRightDrawer ? Color(hex: 0x6EE7B7) : .white.opacity(0.85))
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .background(Color.white.opacity(showRightDrawer ? 0.16 : 0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             .help("Tabel Atribut & Inspector")
 
             Menu {
+                Button(action: onOpenHandoff) {
+                    Label(handoffManager.isBroadcasting ? "Handoff (Aktif)" : "Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")
+                }
                 Button(action: onOpenLocationSource) {
                     Label("Sumber Lokasi", systemImage: "antenna.radiowaves.left.and.right")
                 }
@@ -745,12 +749,6 @@ private struct IPadQgisTopRibbon: View {
                     Button(action: onOpenTerrainAnalysis) {
                         Label("Analisis Terrain", systemImage: "mountain.2.fill")
                     }
-                }
-                Button {
-                    viewModel.toggleMapLabels()
-                } label: {
-                    Label(viewModel.showMapLabels ? "Sembunyikan Label" : "Tampilkan Label",
-                          systemImage: viewModel.showMapLabels ? "tag.slash" : "tag.fill")
                 }
                 if map.isOsmMap {
                     Menu("Peta Dasar") {
@@ -799,32 +797,28 @@ private struct IPadQgisTopRibbon: View {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 19))
                     .foregroundColor(.white)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
             }
         }
     }
 
-    private func ribbonBtn(
+    private func ribbonIconBtn(
         icon: String,
-        title: String,
+        tooltip: String,
         active: Bool,
         activeColor: Color = Color(hex: 0x10B981),
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .bold))
-                Text(title)
-                    .font(.caption2.weight(.bold))
-            }
-            .foregroundColor(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(active ? activeColor : Color.white.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 34, height: 34)
+                .background(active ? activeColor : Color.white.opacity(0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .help(tooltip)
     }
 
     private var ribbonDivider: some View {
@@ -954,22 +948,15 @@ private struct IPadQgisLeftDrawer: View {
             }
             .padding(.top, 2)
 
-            if filteredLayers.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(viewModel.kmlLayers.isEmpty ? "Belum ada layer GIS / Mining." : "Tidak ada layer yang cocok.")
-                        .font(.caption.weight(.semibold))
-                    Text("Mendukung Vulcan (.00t, .bmf), Surpac (.str, .dtm, .mdl), QGIS (.qgs/.qgz), GeoPackage, Shapefile, CSV, DXF, GeoJSON, & KMZ.")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AMMTheme.surfaceVariant(isDark: isDark).opacity(0.4))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            } else {
+            if !filteredLayers.isEmpty {
                 ForEach(Array(filteredLayers.enumerated()), id: \.element.id) { idx, layer in
                     qgisLayerCard(layer: layer, index: idx, totalCount: filteredLayers.count)
                 }
+            } else if !layerSearchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text("Tidak ada layer yang cocok.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, 6)
             }
 
             // Optional Active Hillshade Layer Card
@@ -1523,7 +1510,7 @@ private struct IPadQgisActiveToolHud: View {
             switch viewModel.toolMode {
             case .digitizePoint, .digitizeLine, .digitizePolygon:
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(viewModel.toolMode == .digitizePolygon ? "Digitasi Poligon (QGIS)" : (viewModel.toolMode == .digitizeLine ? "Digitasi Garis (QGIS)" : "Digitasi Titik (QGIS)"))
+                    Text(viewModel.toolMode == .digitizePolygon ? "Digitasi Poligon" : (viewModel.toolMode == .digitizeLine ? "Digitasi Garis" : "Digitasi Titik"))
                         .font(.caption.weight(.bold))
                         .foregroundColor(.white)
                     Text(liveDigitizeMetrics)
@@ -1531,6 +1518,17 @@ private struct IPadQgisActiveToolHud: View {
                         .foregroundColor(Color(hex: 0xA7F3D0))
                 }
                 Spacer()
+                if let cg = viewModel.crosshairGeo {
+                    Button("+ Crosshair") {
+                        viewModel.appendDigitizeVertex(cg, fromMouse: false)
+                    }
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: 0x0284C7))
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+                }
                 if !viewModel.digitizeDraftVertices.isEmpty {
                     Button {
                         viewModel.undoDigitizeVertex()
@@ -1541,7 +1539,7 @@ private struct IPadQgisActiveToolHud: View {
                     }
                 }
                 if viewModel.toolMode != .digitizePoint {
-                    Button("Simpan Fitur") {
+                    Button("Simpan") {
                         viewModel.finishDigitizingToEditor()
                     }
                     .font(.caption.weight(.bold))
@@ -1563,15 +1561,15 @@ private struct IPadQgisActiveToolHud: View {
 
             case .dropPinCrosshair:
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Pasang Titik Survei (Crosshair)")
+                    Text("Pasang Pin (Crosshair)")
                         .font(.caption.weight(.bold))
                         .foregroundColor(.white)
-                    Text("Geser peta ke target lalu tekan Pasang Titik")
+                    Text("Geser peta ke target lalu tekan Pasang")
                         .font(.caption2)
                         .foregroundColor(.white.opacity(0.8))
                 }
                 Spacer()
-                Button("Pasang Titik") {
+                Button("Pasang Pin") {
                     viewModel.beginNewPlacemark(at: viewModel.crosshairGeo, pagePoint: latestCrosshairPagePoint)
                 }
                 .font(.caption.weight(.bold))
@@ -1589,13 +1587,24 @@ private struct IPadQgisActiveToolHud: View {
                     Text("Ukur Jarak: \(GeoMath.formatDistance(viewModel.totalMeasureDistanceMeters))")
                         .font(.caption.weight(.bold))
                         .foregroundColor(.white)
-                    Text("\(viewModel.measurePoints.count) titik • Ketuk peta untuk menambah segmen")
+                    Text("\(viewModel.measurePoints.count) titik • Geser crosshair atau ketuk peta")
                         .font(.caption2)
                         .foregroundColor(.white.opacity(0.8))
                 }
                 Spacer()
+                if let cg = viewModel.crosshairGeo {
+                    Button("+ Crosshair") {
+                        viewModel.appendMeasurePoint(cg, fromMouse: false)
+                    }
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: 0x059669))
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+                }
                 if !viewModel.measurePoints.isEmpty {
-                    Button { _ = viewModel.measurePoints.popLast() } label: {
+                    Button { viewModel.undoMeasurePoint() } label: {
                         Image(systemName: "arrow.uturn.backward.circle.fill")
                             .font(.title3)
                             .foregroundColor(.white)
@@ -1644,12 +1653,13 @@ private struct IPadQgisActiveToolHud: View {
     }
 }
 
-// MARK: - Bottom QGIS Status Bar
+// MARK: - Bottom Status Bar
 
 private struct IPadQgisBottomStatusBar: View {
     @ObservedObject var viewModel: MapViewModel
     @ObservedObject var handoffManager = HandoffManager.shared
     let isDark: Bool
+    let metersPerPoint: Double?
 
     let onTapUtmZone: () -> Void
     let onTapElevation: () -> Void
@@ -1661,6 +1671,21 @@ private struct IPadQgisBottomStatusBar: View {
             return GeoMath.formatCoordinate(g, format: viewModel.coordFormat, utmZonePref: viewModel.selectedUtmZone)
         }
         return "Belum tergeoreferensi"
+    }
+
+    private var scaleRatioText: String {
+        guard let mpp = metersPerPoint, mpp > 0, mpp.isFinite else { return "1 : —" }
+        let rawDenom = max(10.0, mpp * 5197.0)
+        let nice: Int
+        if rawDenom < 100 { nice = max(10, Int((rawDenom / 10.0).rounded()) * 10) }
+        else if rawDenom < 1_000 { nice = Int((rawDenom / 50.0).rounded()) * 50 }
+        else if rawDenom < 10_000 { nice = Int((rawDenom / 250.0).rounded()) * 250 }
+        else if rawDenom < 100_000 { nice = Int((rawDenom / 1_000.0).rounded()) * 1_000 }
+        else { nice = Int((rawDenom / 10_000.0).rounded()) * 10_000 }
+        let nf = NumberFormatter()
+        nf.locale = Locale(identifier: "id_ID")
+        nf.numberStyle = .decimal
+        return "Skala 1 : \(nf.string(from: NSNumber(value: nice)) ?? "\(nice)")"
     }
 
     var body: some View {
@@ -1683,7 +1708,7 @@ private struct IPadQgisBottomStatusBar: View {
             .buttonStyle(.plain)
 
             Button(action: onTapUtmZone) {
-                Text("EPSG / UTM \(viewModel.selectedUtmZone.shortCode)")
+                Text("UTM \(viewModel.selectedUtmZone.shortCode)")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundColor(Color(hex: 0xFDE68A))
                     .padding(.horizontal, 7)
@@ -1693,9 +1718,9 @@ private struct IPadQgisBottomStatusBar: View {
             }
             .buttonStyle(.plain)
 
-            Text(String(format: "Skala %.1fx", viewModel.currentZoomLevel))
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundColor(.white.opacity(0.75))
+            Text(scaleRatioText)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(Color(hex: 0xA7F3D0))
 
             Spacer()
 
@@ -2006,7 +2031,6 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
     @Binding var showCrossSectionSheet: Bool
     @Binding var showCutFillSheet: Bool
     @Binding var showDrillholeSheet: Bool
-    @Binding var showPrintReportSheet: Bool
     @Binding var showArStakeoutSheet: Bool
     @Binding var showLidarSheet: Bool
     @Binding var showGeofenceSheet: Bool
@@ -2021,10 +2045,6 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
             }
             .sheet(isPresented: $showDrillholeSheet) {
                 DrillholeImportSheet(viewModel: viewModel, isDark: isDark)
-                    .presentationDetents([.medium, .large])
-            }
-            .sheet(isPresented: $showPrintReportSheet) {
-                PrintReportComposerSheet(viewModel: viewModel, isDark: isDark)
                     .presentationDetents([.medium, .large])
             }
             .fullScreenCover(isPresented: $showArStakeoutSheet) {
