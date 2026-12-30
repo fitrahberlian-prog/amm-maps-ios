@@ -2,6 +2,10 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+fileprivate func parseDec(_ s: String, _ fallback: Double) -> Double {
+    Double(s.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) ?? fallback
+}
+
 // MARK: - 1. QGIS Plugin Manager & JavaScriptCore Script Runner Sheet
 
 struct QgisPluginManagerSheet: View {
@@ -20,6 +24,9 @@ struct QgisPluginManagerSheet: View {
     @State private var paramMetersText = "25"
     @State private var jsCode: String = QgisPluginManager.defaultSampleJsPlugin
     @State private var lastResultMsg: String? = nil
+    @State private var lastGeneratedPoints: [(String, GeoPoint)] = []
+    @State private var lastCsvContent: String? = nil
+    @State private var lastResultTitle: String = "QGIS_Output"
     @State private var showZipImporter = false
 
     private var filteredCatalog: [CatalogQgisPlugin] {
@@ -42,10 +49,36 @@ struct QgisPluginManagerSheet: View {
                 .padding(.horizontal, 16)
 
                 if let msg = lastResultMsg ?? pluginMgr.statusMessage {
-                    HStack {
-                        Image(systemName: "checkmark.circle.fill").foregroundColor(Color(hex: 0x10B981))
-                        Text(msg).font(.caption).lineLimit(3)
-                        Spacer()
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top) {
+                            Image(systemName: "checkmark.circle.fill").foregroundColor(Color(hex: 0x10B981))
+                            Text(msg).font(.caption).fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                        }
+                        if !lastGeneratedPoints.isEmpty || lastCsvContent != nil {
+                            HStack(spacing: 8) {
+                                if !lastGeneratedPoints.isEmpty {
+                                    Button("Simpan \(lastGeneratedPoints.count) Titik ke Pin") {
+                                        viewModel.addBatchPlacemarks(lastGeneratedPoints.map { ($0.0, $0.1, lastResultTitle) })
+                                        lastGeneratedPoints = []
+                                    }
+                                    .font(.caption2.weight(.bold))
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(Color(hex: 0x059669))
+                                }
+                                if let csv = lastCsvContent {
+                                    Button("Ekspor Tabel CSV") {
+                                        let safe = lastResultTitle.replacingOccurrences(of: " ", with: "_")
+                                        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe)_\(Int(Date().timeIntervalSince1970)).csv")
+                                        if (try? csv.write(to: url, atomically: true, encoding: .utf8)) != nil {
+                                            viewModel.pendingExport = PendingExportPayload(url: url, destination: .otherPlatforms)
+                                        }
+                                    }
+                                    .font(.caption2.weight(.bold))
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
                     }
                     .padding(10)
                     .background(Color(hex: 0x10B981).opacity(0.14))
@@ -92,7 +125,7 @@ struct QgisPluginManagerSheet: View {
         List {
             Section {
                 HStack {
-                    Text("Parameter Jarak / Interval (m)")
+                    Text("Parameter Jarak / Interval / Toleransi (m)")
                         .font(.caption.weight(.semibold))
                     Spacer()
                     TextField("25", text: $paramMetersText)
@@ -103,7 +136,7 @@ struct QgisPluginManagerSheet: View {
                 }
             }
 
-            Section("Plugin Aktif (Ketuk 'Jalankan' untuk Eksekusi pada Peta)") {
+            Section("Plugin Aktif (Mendukung Digitasi & Layer DXF/SHP/KMZ)") {
                 ForEach(pluginMgr.installedPlugins) { plugin in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -200,7 +233,7 @@ struct QgisPluginManagerSheet: View {
 
     private var jsScriptEditorView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Jalankan skrip pemrosesan GIS (JavaScriptCore) langsung terhadap array `points` pada peta aktif:")
+            Text("Jalankan skrip GIS (JavaScriptCore) dengan akses `points`, `polygons`, `lines`, `utmZone`, & `distanceMeters()`:")
                 .font(.caption).foregroundColor(.secondary)
             TextEditor(text: $jsCode)
                 .font(.system(size: 12, design: .monospaced))
@@ -208,7 +241,12 @@ struct QgisPluginManagerSheet: View {
                 .background(Color.secondary.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             Button {
-                let res = pluginMgr.runJavaScriptPlugin(code: jsCode, placemarks: viewModel.placemarks, digitized: viewModel.digitizedFeatures)
+                let res = pluginMgr.runJavaScriptPlugin(
+                    code: jsCode,
+                    placemarks: viewModel.placemarks,
+                    vectorFeatures: viewModel.allAvailableVectorFeatures(),
+                    utmZone: viewModel.effectiveUtmZone(for: nil)
+                )
                 applyAlgorithmResult(res)
             } label: {
                 Label("Jalankan Skrip JS Sekarang", systemImage: "play.circle.fill")
@@ -221,21 +259,33 @@ struct QgisPluginManagerSheet: View {
     }
 
     private func runPlugin(_ plugin: InstalledQgisPlugin) {
-        let param = Double(paramMetersText.replacingOccurrences(of: ",", with: ".")) ?? 25.0
-        let algo = plugin.nativeAlgorithmId ?? "polygon_centroids"
+        let param = parseDec(paramMetersText, 25.0)
+        let algo = plugin.nativeAlgorithmId ?? QgisPluginManager.inferNativeAlgorithmId(name: plugin.name, description: plugin.description)
+        let loadedMeshes: [Mining3DMesh] = viewModel.loadedMining3DModelsForActiveMap().compactMap { _, m in
+            if case .mesh(_, _, let mesh) = m { return mesh }
+            return nil
+        }
         let res = pluginMgr.executeAlgorithm(
             algorithmId: algo,
             placemarks: viewModel.placemarks,
-            digitized: viewModel.digitizedFeatures,
+            vectorFeatures: viewModel.allAvailableVectorFeatures(),
+            loadedMeshes: loadedMeshes,
             utmZone: viewModel.effectiveUtmZone(for: nil),
             paramMeters: param,
-            customJsCode: plugin.jsSourceCode
+            customJsCode: plugin.jsSourceCode,
+            currentBasemap: viewModel.osmBasemapStyle
         )
         applyAlgorithmResult(res)
     }
 
     private func applyAlgorithmResult(_ res: QgisAlgorithmResult) {
         lastResultMsg = res.summary
+        lastResultTitle = res.title
+        lastGeneratedPoints = res.generatedPoints
+        lastCsvContent = res.tableCsv
+        if let style = res.basemapSwitch {
+            viewModel.setOsmBasemapStyle(style)
+        }
         if let doc = res.generatedDocument {
             viewModel.saveGeneratedLayerToActiveMap(doc, title: res.title)
         }
@@ -257,7 +307,7 @@ struct GridBlastPatternSheet: View {
     @State private var generated: [(label: String, geo: GeoPoint, easting: Double, northing: Double)] = []
 
     private var polygons: [DigitizedFeature] {
-        viewModel.digitizedFeatures.filter { $0.geometryType == .polygon && $0.coordinates.count >= 3 }
+        viewModel.allAvailablePolygons()
     }
 
     var body: some View {
@@ -367,7 +417,7 @@ struct HaulRoadGradeAndFleetSheet: View {
     @State private var fleetResult: FleetCycleResult? = nil
 
     private var lines: [DigitizedFeature] {
-        viewModel.digitizedFeatures.filter { $0.geometryType == .polyline && $0.coordinates.count >= 2 }
+        viewModel.allAvailablePolylines()
     }
 
     var body: some View {
@@ -465,9 +515,8 @@ struct HaulRoadGradeAndFleetSheet: View {
 
     private func runAnalysis() {
         let coords = lines.first(where: { $0.id == selectedLineId })?.coordinates ?? lines.first?.coordinates ?? viewModel.measurePoints
-        let step = Double(stepMetersText) ?? 25.0
+        let step = max(2.0, parseDec(stepMetersText, 25.0))
         let segs = HaulRoadAndFleetEngine.analyzeRoad(coords: coords, segmentStepM: step) { gp in
-            // Fallback elevation lookup from nearest pin within 150m
             var bestD = 150.0, bestZ: Double? = nil
             for pm in viewModel.placemarks where pm.altitude != nil {
                 let d = GeoMath.distanceMeters(gp, GeoPoint(latitude: pm.latitude, longitude: pm.longitude))
@@ -478,11 +527,11 @@ struct HaulRoadGradeAndFleetSheet: View {
         segments = segs
         fleetResult = HaulRoadAndFleetEngine.simulateFleet(
             segments: segs,
-            loadedSpeedKmh: Double(loadedSpeedText) ?? 22,
-            emptySpeedKmh: Double(emptySpeedText) ?? 35,
-            loadDumpWaitMin: Double(loadWaitText) ?? 4.5,
-            truckCapacityBcm: Double(truckCapText) ?? 20,
-            excaTargetBcmPerHr: Double(excaTargetText) ?? 220
+            loadedSpeedKmh: parseDec(loadedSpeedText, 22),
+            emptySpeedKmh: parseDec(emptySpeedText, 35),
+            loadDumpWaitMin: parseDec(loadWaitText, 4.5),
+            truckCapacityBcm: parseDec(truckCapText, 20),
+            excaTargetBcmPerHr: parseDec(excaTargetText, 220)
         )
     }
 }
@@ -504,15 +553,15 @@ struct PitBenchShellSheet: View {
     @State private var lastResult: (doc: KmlDocument, mesh: Mining3DMesh, vol: Double)? = nil
 
     private var polygons: [DigitizedFeature] {
-        viewModel.digitizedFeatures.filter { $0.geometryType == .polygon && $0.coordinates.count >= 3 }
+        viewModel.allAvailablePolygons()
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Dasar Pit (Toe / Crest Poligon)") {
+                Section("Dasar Pit (Digitasi / Layer DXF / SHP / KMZ)") {
                     if polygons.isEmpty {
-                        Text("Digitasi minimal 1 Poligon dasar pit terlebih dahulu.").font(.caption).foregroundColor(.secondary)
+                        Text("Digitasi atau impor minimal 1 Poligon dasar pit terlebih dahulu.").font(.caption).foregroundColor(.secondary)
                     } else {
                         Picker("Poligon Dasar", selection: $selectedPolyId) {
                             ForEach(polygons) { p in Text(p.title).tag(p.id) }
@@ -536,10 +585,10 @@ struct PitBenchShellSheet: View {
                         guard let poly = polygons.first(where: { $0.id == selectedPolyId }) ?? polygons.first else { return }
                         let res = CadMiningGeometryEngine.projectPitBenchShell(
                             basePolygon: poly.coordinates,
-                            baseRL: Double(baseRLText) ?? 100,
-                            benchHeight: max(1, Double(benchHeightText) ?? 6),
-                            faceAngleDeg: min(85, max(15, Double(faceAngleText) ?? 60)),
-                            bermWidth: max(0.5, Double(bermWidthText) ?? 4),
+                            baseRL: parseDec(baseRLText, 100),
+                            benchHeight: max(1, parseDec(benchHeightText, 6)),
+                            faceAngleDeg: min(85, max(15, parseDec(faceAngleText, 60))),
+                            bermWidth: max(0.5, parseDec(bermWidthText, 4)),
                             benchCount: Int(benchCountText) ?? 4,
                             projectUpward: projectUpward,
                             utmZone: viewModel.effectiveUtmZone(for: poly.coordinates.first)
@@ -628,7 +677,7 @@ struct TinSurfaceAndContourSheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                         Button("Generate Garis Kontur ke Peta") {
-                            let step = Double(contourIntervalText) ?? 2.0
+                            let step = max(0.5, parseDec(contourIntervalText, 2.0))
                             let doc = DelaunayTinEngine.generateContours(mesh: mesh, intervalMeters: step, utmZone: viewModel.effectiveUtmZone(for: nil))
                             viewModel.saveGeneratedLayerToActiveMap(doc, title: "Kontur TIN \(step)m")
                             statusMsg = "Berhasil menambahkan \(doc.features.count) kontur ke peta!"
@@ -655,22 +704,9 @@ struct TinSurfaceAndContourSheet: View {
     }
 
     private func buildTin() {
-        let zn = viewModel.effectiveUtmZone(for: nil).zone ?? 51
-        let south = viewModel.effectiveUtmZone(for: nil).isSouthern ?? true
-        var verts: [Vec3D] = viewModel.placemarks.compactMap { pm in
-            let u = ProjectionMath.wgs84ToUtm(latDeg: pm.latitude, lonDeg: pm.longitude, forcedZone: zn, forcedSouthern: south)
-            return Vec3D(x: u.easting, y: u.northing, z: pm.altitude ?? (viewModel.gpsState.altitudeMeters ?? 100.0))
-        }
-        if verts.count < 3 {
-            for df in viewModel.digitizedFeatures {
-                for c in df.coordinates {
-                    let u = ProjectionMath.wgs84ToUtm(latDeg: c.latitude, lonDeg: c.longitude, forcedZone: zn, forcedSouthern: south)
-                    verts.append(Vec3D(x: u.easting, y: u.northing, z: c.altitude ?? 100.0))
-                }
-            }
-        }
+        let verts = viewModel.allAvailableElevationPoints()
         guard verts.count >= 3 else {
-            statusMsg = "Butuh minimal 3 titik pin atau vertex digitasi untuk membuat TIN."
+            statusMsg = "Butuh minimal 3 titik pin, vertex digitasi, atau layer vektor untuk membuat TIN."
             return
         }
         let tris = DelaunayTinEngine.triangulate(vertices: verts)
@@ -686,7 +722,7 @@ struct TinSurfaceAndContourSheet: View {
             surfaceArea3D: DelaunayTinEngine.computeSurfaceArea(vertices: verts, triangles: tris),
             metadata: ["Points": "\(verts.count)"]
         )
-        statusMsg = "Permukaan TIN berhasil dibangun (\(tris.count) segitiga)."
+        statusMsg = "Permukaan TIN berhasil dibangun (\(verts.count) titik, \(tris.count) segitiga)."
     }
 }
 
@@ -704,15 +740,19 @@ struct OffsetBufferAndCadEditorSheet: View {
     @State private var simplifyTolText = "1.5"
     @State private var statusMsg: String? = nil
 
+    private var allFeatures: [DigitizedFeature] {
+        viewModel.allAvailableVectorFeatures().filter { $0.geometryType != .point || !$0.coordinates.isEmpty }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Pilih Fitur Digitasi") {
-                    if viewModel.digitizedFeatures.isEmpty {
-                        Text("Digitasi minimal 1 Garis atau Poligon di peta terlebih dahulu.").font(.caption).foregroundColor(.secondary)
+                Section("Pilih Fitur Vektor (Digitasi / Layer DXF / SHP / KMZ)") {
+                    if allFeatures.isEmpty {
+                        Text("Digitasi atau impor minimal 1 Garis atau Poligon di peta terlebih dahulu.").font(.caption).foregroundColor(.secondary)
                     } else {
                         Picker("Fitur Utama", selection: $selectedId) {
-                            ForEach(viewModel.digitizedFeatures) { f in
+                            ForEach(allFeatures) { f in
                                 Text("\(f.title) (\(f.geometryType.rawValue))").tag(f.id)
                             }
                         }
@@ -722,8 +762,8 @@ struct OffsetBufferAndCadEditorSheet: View {
                 Section("Offset Garis & Buffer Zona") {
                     HStack { Text("Jarak Offset Sejajar (m, +/-)"); Spacer(); TextField("5.0", text: $offsetMetersText).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing).frame(width: 90) }
                     Button("Buat Garis Offset Kiri & Kanan") {
-                        guard let feat = viewModel.digitizedFeatures.first(where: { $0.id == selectedId }) else { return }
-                        let off = Double(offsetMetersText) ?? 5.0
+                        guard let feat = allFeatures.first(where: { $0.id == selectedId }) ?? allFeatures.first else { return }
+                        let off = parseDec(offsetMetersText, 5.0)
                         let z = viewModel.effectiveUtmZone(for: feat.coordinates.first)
                         let left = CadMiningGeometryEngine.offsetPolyline(coords: feat.coordinates, offsetMeters: off, utmZone: z)
                         let right = CadMiningGeometryEngine.offsetPolyline(coords: feat.coordinates, offsetMeters: -off, utmZone: z)
@@ -731,17 +771,17 @@ struct OffsetBufferAndCadEditorSheet: View {
                         viewModel.addDigitizedFeatureDirect(title: "\(feat.title) Offset -\(Int(off))m", type: .polyline, coords: right, colorHex: "#38BDF8")
                         statusMsg = "Garis offset ±\(off)m berhasil ditambahkan!"
                     }
-                    .disabled(viewModel.digitizedFeatures.isEmpty)
+                    .disabled(allFeatures.isEmpty)
 
                     HStack { Text("Radius Buffer (m)"); Spacer(); TextField("10.0", text: $bufferMetersText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90) }
                     Button("Buat Poligon Buffer") {
-                        guard let feat = viewModel.digitizedFeatures.first(where: { $0.id == selectedId }) else { return }
-                        let rad = max(0.5, Double(bufferMetersText) ?? 10.0)
+                        guard let feat = allFeatures.first(where: { $0.id == selectedId }) ?? allFeatures.first else { return }
+                        let rad = max(0.5, parseDec(bufferMetersText, 10.0))
                         let buf = CadMiningGeometryEngine.bufferGeometry(coords: feat.coordinates, radiusMeters: rad, utmZone: viewModel.effectiveUtmZone(for: feat.coordinates.first))
                         viewModel.addDigitizedFeatureDirect(title: "\(feat.title) Buffer \(Int(rad))m", type: .polygon, coords: buf, colorHex: "#F97316")
                         statusMsg = "Poligon buffer \(rad)m berhasil dibuat!"
                     }
-                    .disabled(viewModel.digitizedFeatures.isEmpty)
+                    .disabled(allFeatures.isEmpty)
                 }
 
                 Section("CAD Editor: Belah, Gabung & Sederhanakan") {
@@ -749,7 +789,7 @@ struct OffsetBufferAndCadEditorSheet: View {
                         Button("Belah Vertikal (2 Blok)") { splitSelected(vertical: true) }.buttonStyle(.bordered)
                         Button("Belah Horizontal") { splitSelected(vertical: false) }.buttonStyle(.bordered)
                     }
-                    let polys = viewModel.digitizedFeatures.filter { $0.geometryType == .polygon }
+                    let polys = viewModel.allAvailablePolygons()
                     if polys.count >= 2 {
                         Picker("Poligon #2 untuk Digabung", selection: $secondPolyId) {
                             ForEach(polys) { p in Text(p.title).tag(p.id) }
@@ -765,12 +805,12 @@ struct OffsetBufferAndCadEditorSheet: View {
                     }
                     HStack { Text("Toleransi Simplify (m)"); Spacer(); TextField("1.5", text: $simplifyTolText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80) }
                     Button("Sederhanakan Vertex (Douglas-Peucker)") {
-                        guard let feat = viewModel.digitizedFeatures.first(where: { $0.id == selectedId }) else { return }
-                        let simp = CadMiningGeometryEngine.simplifyPolyline(feat.coordinates, toleranceMeters: max(0.2, Double(simplifyTolText) ?? 1.5))
+                        guard let feat = allFeatures.first(where: { $0.id == selectedId }) ?? allFeatures.first else { return }
+                        let simp = CadMiningGeometryEngine.simplifyPolyline(feat.coordinates, toleranceMeters: max(0.2, parseDec(simplifyTolText, 1.5)))
                         viewModel.addDigitizedFeatureDirect(title: "\(feat.title) (Simp)", type: feat.geometryType, coords: simp, colorHex: "#22C55E")
                         statusMsg = "Disederhanakan: \(feat.coordinates.count) → \(simp.count) vertex."
                     }
-                    .disabled(viewModel.digitizedFeatures.isEmpty)
+                    .disabled(allFeatures.isEmpty)
                 }
 
                 if let msg = statusMsg {
@@ -781,15 +821,15 @@ struct OffsetBufferAndCadEditorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Tutup") { dismiss() } } }
             .onAppear {
-                if selectedId.isEmpty, let f = viewModel.digitizedFeatures.first { selectedId = f.id }
-                if secondPolyId.isEmpty, let s = viewModel.digitizedFeatures.filter({ $0.geometryType == .polygon }).last { secondPolyId = s.id }
+                if selectedId.isEmpty, let f = allFeatures.first { selectedId = f.id }
+                if secondPolyId.isEmpty, let s = viewModel.allAvailablePolygons().last { secondPolyId = s.id }
             }
         }
     }
 
     private func splitSelected(vertical: Bool) {
-        guard let feat = viewModel.digitizedFeatures.first(where: { $0.id == selectedId && $0.geometryType == .polygon }) else {
-            statusMsg = "Pilih fitur bertipe Poligon untuk dibelah."
+        guard let feat = viewModel.allAvailablePolygons().first(where: { $0.id == selectedId }) ?? viewModel.allAvailablePolygons().first else {
+            statusMsg = "Pilih atau impor fitur bertipe Poligon untuk dibelah."
             return
         }
         let (a, b) = CadMiningGeometryEngine.splitPolygon(feat.coordinates, verticalCut: vertical)
@@ -823,18 +863,26 @@ struct SurveyControllerAndSiteLocSheet: View {
         ControlPointPair(label: "BM-02", localX: 1500, localY: 2000, localZ: 105, utmE: 422000, utmN: 9723400, utmZ: 107.5)
     ]
     @State private var solvedParams: Helmert2DParams? = nil
+    @State private var testLocalX = "1250"
+    @State private var testLocalY = "2150"
+    @State private var testLocalZ = "102"
+    @State private var convertedLocalSummary: String? = nil
 
-    // TM-3° DGN95 Converter
-    @State private var tm3ZoneIndex = 4
+    // TM-3° DGN95 Converter (Complete 18 Indonesia Zones 46.1 – 54.2)
+    @State private var tm3ZoneIndex = 8
     @State private var tm3EText = "215000"
     @State private var tm3NText = "1220000"
     @State private var tm3Output: String? = nil
     private let tm3Zones: [(String, Double)] = [
+        ("46.1 (91.5°E)", 91.5), ("46.2 (94.5°E)", 94.5),
+        ("47.1 (97.5°E)", 97.5), ("47.2 (100.5°E)", 100.5),
         ("48.1 (103.5°E)", 103.5), ("48.2 (106.5°E)", 106.5),
         ("49.1 (109.5°E)", 109.5), ("49.2 (112.5°E)", 112.5),
         ("50.1 (115.5°E)", 115.5), ("50.2 (118.5°E)", 118.5),
         ("51.1 (121.5°E)", 121.5), ("51.2 (124.5°E)", 124.5),
-        ("52.1 (127.5°E)", 127.5)
+        ("52.1 (127.5°E)", 127.5), ("52.2 (130.5°E)", 130.5),
+        ("53.1 (133.5°E)", 133.5), ("53.2 (136.5°E)", 136.5),
+        ("54.1 (139.5°E)", 139.5), ("54.2 (142.5°E)", 142.5)
     ]
 
     var body: some View {
@@ -896,6 +944,26 @@ struct SurveyControllerAndSiteLocSheet: View {
                                 Text(String(format: "Shift ΔE: %+.3f m | ΔN: %+.3f m | ΔZ: %+.3f m", hp.shiftE, hp.shiftN, hp.shiftZ)).font(.caption.monospaced())
                                 Text(String(format: "Rotasi: %+.5f° | Skala: %.7f | RMS: %.3f m", hp.rotationDeg, hp.scale, hp.rmsMeters)).font(.caption.monospaced()).foregroundColor(hp.rmsMeters < 0.15 ? .green : .orange)
                             }
+                            Section("Uji Konversi Titik Lokal → Peta (UTM)") {
+                                HStack {
+                                    TextField("Local X", text: $testLocalX).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                                    TextField("Local Y", text: $testLocalY).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                                    TextField("Local Z", text: $testLocalZ).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                                }
+                                Button("Konversi & Fokus Peta") {
+                                    let lx = parseDec(testLocalX, 1250), ly = parseDec(testLocalY, 2150), lz = parseDec(testLocalZ, 102)
+                                    let (ue, un, uz) = SiteLocalizationEngine.transformLocalToUtm(x: lx, y: ly, z: lz, params: hp)
+                                    let z = viewModel.effectiveUtmZone(for: nil)
+                                    let geo = ProjectionMath.utmToWgs84(easting: ue, northing: un, zone: z.zone ?? 51, isSouthern: z.isSouthern ?? true)
+                                    let geoAlt = GeoPoint(latitude: geo.latitude, longitude: geo.longitude, altitude: uz)
+                                    convertedLocalSummary = String(format: "UTM %@: E %.2f  N %.2f  RL %.2f", z.shortCode, ue, un, uz)
+                                    viewModel.jumpToGeo(geoAlt)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                if let cs = convertedLocalSummary {
+                                    Text(cs).font(.caption.monospaced()).foregroundColor(Color(hex: 0x059669))
+                                }
+                            }
                         }
                     }
                 } else {
@@ -909,8 +977,8 @@ struct SurveyControllerAndSiteLocSheet: View {
                             HStack { Text("Easting TM-3° (m)"); Spacer(); TextField("215000", text: $tm3EText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 130) }
                             HStack { Text("Northing TM-3° (m)"); Spacer(); TextField("1220000", text: $tm3NText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 130) }
                             Button("Konversi & Fokus Peta") {
-                                let e = Double(tm3EText) ?? 200_000
-                                let n = Double(tm3NText) ?? 1_500_000
+                                let e = parseDec(tm3EText, 200_000)
+                                let n = parseDec(tm3NText, 1_500_000)
                                 let geo = SiteLocalizationEngine.tm3ToWgs84(easting: e, northing: n, centralMeridianDeg: tm3Zones[tm3ZoneIndex].1)
                                 let utmStr = GeoMath.formatCoordinate(geo, format: .utm, utmZonePref: viewModel.selectedUtmZone)
                                 tm3Output = "WGS84: \(String(format: "%.6f, %.6f", geo.latitude, geo.longitude))\n\(utmStr)"

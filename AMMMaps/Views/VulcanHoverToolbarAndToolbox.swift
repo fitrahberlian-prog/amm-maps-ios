@@ -40,6 +40,7 @@ enum VulcanToolPreviewKind: String, CaseIterable {
     case freehandPencil
     case terrainAnalysis
     case workspaceFolder
+    case aiCopilot
 }
 
 struct VulcanToolInfo {
@@ -64,6 +65,7 @@ struct VulcanHoverIconButton: View {
     let isActive: Bool
     var size: CGFloat = 34
     var showBelow: Bool = true
+    var alignTrailing: Bool = false
     let action: () -> Void
 
     @State private var isHovering = false
@@ -89,10 +91,13 @@ struct VulcanHoverIconButton: View {
                 isHovering = hovering
             }
         }
-        .overlay(alignment: showBelow ? .topLeading : .leading) {
+        .overlay(alignment: showBelow ? (alignTrailing ? .topTrailing : .topLeading) : .leading) {
             if isHovering {
                 VulcanHoverPreviewCard(info: info)
-                    .offset(x: showBelow ? -20 : (size + 10), y: showBelow ? (size + 10) : -20)
+                    .offset(
+                        x: showBelow ? (alignTrailing ? 8 : -20) : (size + 10),
+                        y: showBelow ? (size + 10) : -20
+                    )
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     .zIndex(999)
                     .allowsHitTesting(false)
@@ -344,6 +349,7 @@ enum IPadSuperToolboxAction: String, Identifiable {
     case drillhole3D
     case arStakeout
     case lidarScanner
+    case aiCopilot
 
     var id: String { rawValue }
 }
@@ -356,7 +362,7 @@ struct IPadSuperToolboxSheet: View {
     @State private var searchText = ""
     @State private var selectedCategory = "Semua"
 
-    private let categories = ["Semua", "QGIS & Plugins", "Mine Design", "Survey & CAD", "Geologi & Ore", "Geoteknik", "Proyek"]
+    private let categories = ["Semua", "AI & QGIS", "Mine Design", "Survey & CAD", "Geologi & Ore", "Geoteknik", "Proyek"]
 
     private struct ToolboxEntry: Identifiable {
         let action: IPadSuperToolboxAction
@@ -366,9 +372,10 @@ struct IPadSuperToolboxSheet: View {
 
     private var entries: [ToolboxEntry] {
         [
-            ToolboxEntry(action: .qgisPluginManager, info: VulcanToolInfo(id: "plug", title: "QGIS Plugin Manager", category: "QGIS & Plugins", icon: "puzzlepiece.extension.fill", accentHex: 0x16A34A, shortFunction: "Instal plugin QGIS (.zip / plugins.qgis.org), jalankan 16+ algoritma QGIS & skrip JS.", outputLabel: "Layer & Proses QGIS", previewKind: .qgisPlugins)),
-            ToolboxEntry(action: .layerSymbology, info: VulcanToolInfo(id: "sym", title: "Simbologi Layer QGIS", category: "QGIS & Plugins", icon: "paintpalette.fill", accentHex: 0x8B5CF6, shortFunction: "Atur warna, ketebalan garis, transparansi & warna otomatis berdasarkan Grade/Assay.", outputLabel: "Peta Tematik Warna", previewKind: .blockModelSlice)),
-            ToolboxEntry(action: .offsetAndBuffer, info: VulcanToolInfo(id: "buf", title: "Offset Garis & Buffer", category: "QGIS & Plugins", icon: "circle.dashed", accentHex: 0x0EA5E9, shortFunction: "Buat garis sejajar (crest/berm) & poligon buffer radius meter seperti QGIS/AutoCAD.", outputLabel: "Garis Sejajar & Buffer", previewKind: .offsetBuffer)),
+            ToolboxEntry(action: .aiCopilot, info: VulcanToolInfo(id: "ai", title: "AI Copilot Agentic (Gemini/GPT/Claude/Offline)", category: "AI & QGIS", icon: "sparkles", accentHex: 0xA855F7, shortFunction: "Perintah teks bebas → AI otomatis memilih & mengeksekusi tools AMM Maps (online maupun 100% offline!).", outputLabel: "Eksekusi Otomatis Multi-Tool", previewKind: .aiCopilot)),
+            ToolboxEntry(action: .qgisPluginManager, info: VulcanToolInfo(id: "plug", title: "QGIS Plugin Manager", category: "AI & QGIS", icon: "puzzlepiece.extension.fill", accentHex: 0x16A34A, shortFunction: "Instal plugin QGIS (.zip / plugins.qgis.org), jalankan 22 algoritma QGIS & skrip JS.", outputLabel: "Layer & Proses QGIS", previewKind: .qgisPlugins)),
+            ToolboxEntry(action: .layerSymbology, info: VulcanToolInfo(id: "sym", title: "Simbologi Layer QGIS", category: "AI & QGIS", icon: "paintpalette.fill", accentHex: 0x8B5CF6, shortFunction: "Atur warna, ketebalan garis, transparansi & warna otomatis berdasarkan Grade/Assay.", outputLabel: "Peta Tematik Warna", previewKind: .blockModelSlice)),
+            ToolboxEntry(action: .offsetAndBuffer, info: VulcanToolInfo(id: "buf", title: "Offset Garis & Buffer", category: "AI & QGIS", icon: "circle.dashed", accentHex: 0x0EA5E9, shortFunction: "Buat garis sejajar (crest/berm) & poligon buffer radius meter seperti QGIS/AutoCAD.", outputLabel: "Garis Sejajar & Buffer", previewKind: .offsetBuffer)),
             ToolboxEntry(action: .cadMiniEditor, info: VulcanToolInfo(id: "cad", title: "CAD Editor (Split/Merge)", category: "Survey & CAD", icon: "scissors", accentHex: 0x0284C7, shortFunction: "Belah poligon blok jadi 2, gabungkan 2 poligon, dan sederhanakan vertex CAD.", outputLabel: "Poligon Blok Baru", previewKind: .cadEditor)),
 
             ToolboxEntry(action: .gridBlastPattern, info: VulcanToolInfo(id: "blast", title: "Grid Sampling & Blast Pattern", category: "Mine Design", icon: "circle.grid.3x3.fill", accentHex: 0xF59E0B, shortFunction: "Generate pola lubang bor/peledakan (Burden × Spacing + Azimuth) di dalam poligon pit.", outputLabel: "Titik BH/SM Siap Stakeout", previewKind: .gridBlast)),

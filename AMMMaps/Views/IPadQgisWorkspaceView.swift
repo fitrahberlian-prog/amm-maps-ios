@@ -60,6 +60,7 @@ struct IPadQgisWorkspaceView: View {
                 onImportRaster: { showRasterPicker = true },
                 onOpenQgisProject: { showQgisProjectPicker = true },
                 onImportPointCloud: { showPointCloudPicker = true },
+                onOpenAiCopilot: { activeV6Action = .aiCopilot },
                 onOpenSuperToolbox: { showSuperToolbox = true },
                 onOpenQgisPlugins: { activeV6Action = .qgisPluginManager },
                 onOpenCadEditor: { activeV6Action = .cadMiniEditor },
@@ -630,6 +631,7 @@ private struct IPadQgisTopRibbon: View {
     let onImportRaster: () -> Void
     let onOpenQgisProject: () -> Void
     let onImportPointCloud: () -> Void
+    let onOpenAiCopilot: () -> Void
     let onOpenSuperToolbox: () -> Void
     let onOpenQgisPlugins: () -> Void
     let onOpenCadEditor: () -> Void
@@ -828,6 +830,17 @@ private struct IPadQgisTopRibbon: View {
 
             VulcanHoverIconButton(
                 info: VulcanToolInfo(
+                    id: "ai_copilot", title: "AMM AI Copilot", category: "Agentic AI",
+                    icon: "sparkles", accentHex: 0xA855F7,
+                    shortFunction: "Gemini, GPT, Claude & AI Offline On-Device: ketik perintah bebas, AI otomatis pilih & jalankan tools AMM Maps!",
+                    outputLabel: "Eksekusi Otomatis Multi-Tool", previewKind: .aiCopilot
+                ),
+                isActive: false,
+                action: onOpenAiCopilot
+            )
+
+            VulcanHoverIconButton(
+                info: VulcanToolInfo(
                     id: "super_toolbox", title: "Toolbox GIS & Tambang", category: "Vulcan + QGIS",
                     icon: "wrench.and.screwdriver.fill", accentHex: 0x7C3AED,
                     shortFunction: "25+ tools lengkap: Blast Pattern, Pit Shell 3D, Haul Road, TIN, Block Model, Brunton, TARP, EOM, CAD.",
@@ -841,7 +854,7 @@ private struct IPadQgisTopRibbon: View {
                 info: VulcanToolInfo(
                     id: "qgis_plugins", title: "QGIS Plugin Manager", category: "QGIS Plugins",
                     icon: "puzzlepiece.extension.fill", accentHex: 0x16A34A,
-                    shortFunction: "Jelajahi plugins.qgis.org, instal file plugin .zip, jalankan 16+ algoritma & skrip JS.",
+                    shortFunction: "Jelajahi plugins.qgis.org, instal file plugin .zip, jalankan 22 algoritma QGIS & skrip JS.",
                     outputLabel: "Plugin & Processing QGIS", previewKind: .qgisPlugins
                 ),
                 isActive: false,
@@ -856,6 +869,7 @@ private struct IPadQgisTopRibbon: View {
                     outputLabel: "Geometri CAD Baru", previewKind: .cadEditor
                 ),
                 isActive: false,
+                alignTrailing: true,
                 action: onOpenCadEditor
             )
 
@@ -867,6 +881,7 @@ private struct IPadQgisTopRibbon: View {
                     outputLabel: "Fokus / Stakeout Instan", previewKind: .stakeout
                 ),
                 isActive: false,
+                alignTrailing: true,
                 action: onOpenSmartPaste
             )
 
@@ -878,6 +893,7 @@ private struct IPadQgisTopRibbon: View {
                     outputLabel: "Pindah Peta Cepat", previewKind: .workspaceFolder
                 ),
                 isActive: false,
+                alignTrailing: true,
                 action: onOpenWorkspaceFolder
             )
 
@@ -890,6 +906,7 @@ private struct IPadQgisTopRibbon: View {
                         outputLabel: "Hillshade + Kontur", previewKind: .terrainAnalysis
                     ),
                     isActive: viewModel.showHillshade,
+                    alignTrailing: true,
                     action: onOpenTerrainAnalysis
                 )
             }
@@ -902,6 +919,7 @@ private struct IPadQgisTopRibbon: View {
                     outputLabel: "DXF / SHP / KMZ / AMMPACK", previewKind: .exportCadGis
                 ),
                 isActive: false,
+                alignTrailing: true,
                 action: onOpenExport
             )
         }
@@ -2347,6 +2365,10 @@ private struct IPadV6SuperStudioSheetsModifier: ViewModifier {
     @ViewBuilder
     private func v6SheetView(for action: IPadSuperToolboxAction) -> some View {
         switch action {
+        case .aiCopilot:
+            IPadAiCopilotSheet(viewModel: viewModel, isDark: isDark) { nextAction in
+                handleToolboxAction(nextAction)
+            }
         case .qgisPluginManager:
             QgisPluginManagerSheet(viewModel: viewModel, isDark: isDark)
         case .gridBlastPattern:

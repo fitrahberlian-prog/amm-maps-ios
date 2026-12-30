@@ -2327,6 +2327,147 @@ final class MapViewModel: ObservableObject {
 
     // MARK: - iPad v6.0 Super GIS / Mining CAD Helpers
 
+    /// Returns all usable polygons from BOTH Digitized Features AND visible imported layers (DXF, SHP, KMZ, GPKG, GeoJSON).
+    func allAvailablePolygons() -> [DigitizedFeature] {
+        var out = digitizedFeatures.filter { $0.geometryType == .polygon && $0.coordinates.count >= 3 }
+        let mapId = activeMap?.id ?? ""
+        for layer in kmlLayers where layer.isVisible {
+            guard let doc = layer.document else { continue }
+            for (fi, feat) in doc.features.enumerated() {
+                for (gi, geom) in feat.geometries.enumerated() {
+                    if case .polygon(let outer, _) = geom, outer.count >= 3 {
+                        let clean = (outer.count >= 4 && outer.first == outer.last) ? Array(outer.dropLast()) : outer
+                        if clean.count >= 3 {
+                            let label = feat.name.isEmpty ? "\(layer.name) #\(fi + 1)" : "\(feat.name) [\(layer.name)]"
+                            out.append(DigitizedFeature(
+                                id: "lyr_poly_\(layer.id)_\(fi)_\(gi)",
+                                mapId: mapId,
+                                layerName: layer.name,
+                                title: label,
+                                description: feat.description,
+                                geometryType: .polygon,
+                                coordinates: clean,
+                                attributes: feat.attributes
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Returns all usable polylines from BOTH Digitized Features AND visible imported layers (DXF, SHP, KMZ, GPKG, GeoJSON).
+    func allAvailablePolylines() -> [DigitizedFeature] {
+        var out = digitizedFeatures.filter { $0.geometryType == .polyline && $0.coordinates.count >= 2 }
+        let mapId = activeMap?.id ?? ""
+        for layer in kmlLayers where layer.isVisible {
+            guard let doc = layer.document else { continue }
+            for (fi, feat) in doc.features.enumerated() {
+                for (gi, geom) in feat.geometries.enumerated() {
+                    if case .lineString(let pts) = geom, pts.count >= 2 {
+                        let label = feat.name.isEmpty ? "\(layer.name) Line #\(fi + 1)" : "\(feat.name) [\(layer.name)]"
+                        out.append(DigitizedFeature(
+                            id: "lyr_line_\(layer.id)_\(fi)_\(gi)",
+                            mapId: mapId,
+                            layerName: layer.name,
+                            title: label,
+                            description: feat.description,
+                            geometryType: .polyline,
+                            coordinates: pts,
+                            attributes: feat.attributes
+                        ))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Unified list of all vector features (digitized + visible imported layers) for CAD/QGIS plugins & AI Copilot.
+    func allAvailableVectorFeatures() -> [DigitizedFeature] {
+        let mapId = activeMap?.id ?? ""
+        var out = digitizedFeatures
+        var seen = Set(out.map(\.id))
+        for p in allAvailablePolygons() where seen.insert(p.id).inserted { out.append(p) }
+        for l in allAvailablePolylines() where seen.insert(l.id).inserted { out.append(l) }
+        for layer in kmlLayers where layer.isVisible {
+            guard let doc = layer.document else { continue }
+            for (fi, feat) in doc.features.prefix(200).enumerated() {
+                for (gi, geom) in feat.geometries.enumerated() {
+                    if case .point(let pt) = geom {
+                        let fid = "lyr_pt_\(layer.id)_\(fi)_\(gi)"
+                        if seen.insert(fid).inserted {
+                            out.append(DigitizedFeature(
+                                id: fid,
+                                mapId: mapId,
+                                layerName: layer.name,
+                                title: feat.name.isEmpty ? "\(layer.name) Pt #\(fi + 1)" : feat.name,
+                                description: feat.description,
+                                geometryType: .point,
+                                coordinates: [pt],
+                                attributes: feat.attributes
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Unified elevation points from placemarks, digitized vertices, and visible imported layers (for TIN/Contours/IDW).
+    func allAvailableElevationPoints(utmZone: IndonesiaUtmZone? = nil) -> [Vec3D] {
+        let zObj = utmZone ?? effectiveUtmZone(for: nil)
+        let zn = zObj.zone ?? 51
+        let south = zObj.isSouthern ?? true
+        let fallbackAlt = gpsState.altitudeMeters ?? 100.0
+        var raw: [Vec3D] = []
+
+        for pm in placemarks {
+            let u = ProjectionMath.wgs84ToUtm(latDeg: pm.latitude, lonDeg: pm.longitude, forcedZone: zn, forcedSouthern: south)
+            raw.append(Vec3D(x: u.easting, y: u.northing, z: pm.altitude ?? fallbackAlt))
+        }
+        for df in digitizedFeatures {
+            for c in df.coordinates {
+                if let alt = c.altitude {
+                    let u = ProjectionMath.wgs84ToUtm(latDeg: c.latitude, lonDeg: c.longitude, forcedZone: zn, forcedSouthern: south)
+                    raw.append(Vec3D(x: u.easting, y: u.northing, z: alt))
+                }
+            }
+        }
+        if raw.count < 3 {
+            for layer in kmlLayers where layer.isVisible {
+                guard let doc = layer.document else { continue }
+                for feat in doc.features.prefix(400) {
+                    for geom in feat.geometries {
+                        let pts: [GeoPoint]
+                        switch geom {
+                        case .point(let p): pts = [p]
+                        case .lineString(let arr): pts = arr
+                        case .polygon(let outer, _): pts = outer
+                        }
+                        for c in pts {
+                            let u = ProjectionMath.wgs84ToUtm(latDeg: c.latitude, lonDeg: c.longitude, forcedZone: zn, forcedSouthern: south)
+                            raw.append(Vec3D(x: u.easting, y: u.northing, z: c.altitude ?? fallbackAlt))
+                            if raw.count >= 1200 { break }
+                        }
+                        if raw.count >= 1200 { break }
+                    }
+                    if raw.count >= 1200 { break }
+                }
+            }
+        }
+        // Deduplicate near-identical XY coordinates (< 0.05m) to prevent Delaunay collinearity issues
+        var dedup: [Vec3D] = []
+        var seen = Set<String>()
+        for v in raw {
+            let key = "\(Int((v.x * 20).rounded()))_\(Int((v.y * 20).rounded()))"
+            if seen.insert(key).inserted { dedup.append(v) }
+        }
+        return dedup
+    }
+
     func jumpToGeo(_ geo: GeoPoint) {
         focusOnGeoPoint(geo, zoom: activeMap?.isOsmMap == true ? 17.5 : 4.5)
     }

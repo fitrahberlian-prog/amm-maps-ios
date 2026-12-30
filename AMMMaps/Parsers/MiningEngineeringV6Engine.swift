@@ -331,7 +331,8 @@ enum CadMiningGeometryEngine {
     ) -> (document: KmlDocument, mesh3D: Mining3DMesh, estimatedVolumeBcm: Double) {
         let zn = utmZone.zone ?? 51
         let south = utmZone.isSouthern ?? true
-        let baseUtm = basePolygon.map {
+        let cleanBase = (basePolygon.count >= 4 && basePolygon.first == basePolygon.last) ? Array(basePolygon.dropLast()) : basePolygon
+        let baseUtm = cleanBase.map {
             let u = ProjectionMath.wgs84ToUtm(latDeg: $0.latitude, lonDeg: $0.longitude, forcedZone: zn, forcedSouthern: south)
             return (u.easting, u.northing)
         }
