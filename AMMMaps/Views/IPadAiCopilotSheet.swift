@@ -277,6 +277,7 @@ private struct AMMAiProviderSettingsSheet: View {
     @State private var openaiKey = ""
     @State private var claudeKey = ""
     @State private var localUrl = ""
+    @State private var customModelId = ""
     @State private var savedNote: String? = nil
 
     init(isDark: Bool) {
@@ -292,8 +293,20 @@ private struct AMMAiProviderSettingsSheet: View {
                         .foregroundColor(.secondary)
                 }
 
-                Section("Google Gemini (Tidak Wajib Login Akun Google)") {
-                    Text("Cukup masukkan Gemini API Key gratis dari Google AI Studio (aistudio.google.com/apikey) — lebih stabil di iPad dibanding OAuth Google. Juga mendukung OAuth Bearer token (ya29...).")
+                if ai.selectedProvider != .offlineOnDevice {
+                    Section("Model ID Aktif (\(ai.selectedProvider.shortLabel))") {
+                        TextField("Contoh: gemini-3.5-flash-lite / gemini-helium", text: $customModelId)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                            .font(.caption.monospaced())
+                        Text("Bisa memilih dari daftar cepat atau ketik langsung Model ID terbaru.")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                Section("Google Gemini (Interactions API — Tanpa Login OAuth)") {
+                    Text("Mendukung Gemini 3.5 Flash-Lite (bawaan gratis), Gemini Helium, Gemini 4 Neon & Carbon. Masukkan API Key gratis dari Google AI Studio (aistudio.google.com/apikey) atau OAuth Bearer token (ya29...).")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                     SecureField("AIzaSy... (Gemini API Key)", text: $geminiKey)
@@ -330,7 +343,11 @@ private struct AMMAiProviderSettingsSheet: View {
                         AMMAiKeychainStore.saveKey(openaiKey, for: .openai)
                         AMMAiKeychainStore.saveKey(claudeKey, for: .claude)
                         ai.localEndpointURL = localUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-                        savedNote = "Semua kredensial tersimpan aman di iPad Keychain!"
+                        let trimmedModel = customModelId.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if ai.selectedProvider != .offlineOnDevice && !trimmedModel.isEmpty {
+                            ai.selectedModel = trimmedModel
+                        }
+                        savedNote = "Semua kredensial & model tersimpan aman di iPad Keychain!"
                     } label: {
                         Label("Simpan Pengaturan ke Keychain", systemImage: "lock.shield.fill")
                             .frame(maxWidth: .infinity)
@@ -353,6 +370,7 @@ private struct AMMAiProviderSettingsSheet: View {
                 openaiKey = AMMAiKeychainStore.loadKey(for: .openai)
                 claudeKey = AMMAiKeychainStore.loadKey(for: .claude)
                 localUrl = ai.localEndpointURL
+                customModelId = ai.selectedModel
             }
         }
     }

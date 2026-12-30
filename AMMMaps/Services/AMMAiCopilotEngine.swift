@@ -56,7 +56,7 @@ enum AMMAiProvider: String, CaseIterable, Identifiable, Codable {
     var defaultModels: [String] {
         switch self {
         case .offlineOnDevice: return ["amm-mining-agent-offline-v6"]
-        case .gemini: return ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+        case .gemini: return ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.1-flash-lite"]
         case .openai: return ["gpt-4o-mini", "gpt-4o", "o3-mini"]
         case .claude: return ["claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"]
         case .localLlm: return ["qwen2.5:7b", "llama3.2:latest", "gemma3:4b"]
@@ -150,7 +150,12 @@ final class AMMAiCopilotService: ObservableObject {
         let savedProv = UserDefaults.standard.string(forKey: "amm_ai_provider") ?? AMMAiProvider.offlineOnDevice.rawValue
         let prov = AMMAiProvider(rawValue: savedProv) ?? .offlineOnDevice
         self.selectedProvider = prov
-        self.selectedModel = UserDefaults.standard.string(forKey: "amm_ai_model") ?? (prov.defaultModels.first ?? "")
+        let rawModel = UserDefaults.standard.string(forKey: "amm_ai_model") ?? (prov.defaultModels.first ?? "")
+        let migratedModel = Self.migrateDeprecatedModelIfNeeded(rawModel, for: prov)
+        self.selectedModel = migratedModel
+        if migratedModel != rawModel {
+            UserDefaults.standard.set(migratedModel, forKey: "amm_ai_model")
+        }
         self.localEndpointURL = UserDefaults.standard.string(forKey: "amm_ai_local_url") ?? "http://localhost:11434/v1/chat/completions"
 
         messages = [
@@ -162,6 +167,21 @@ final class AMMAiCopilotService: ObservableObject {
                 timestamp: Date()
             )
         ]
+    }
+
+    private static func migrateDeprecatedModelIfNeeded(_ model: String, for provider: AMMAiProvider) -> String {
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return provider.defaultModels.first ?? "" }
+        guard provider == .gemini else { return trimmed }
+        let lower = trimmed.lowercased()
+        let deprecatedPrefixes = ["gemini-1.", "gemini-2.", "gemini-3-pro-preview", "gemini-4-argon", "models/gemini-1.", "models/gemini-2."]
+        if deprecatedPrefixes.contains(where: { lower.hasPrefix($0) }) {
+            return "gemini-3.5-flash-lite"
+        }
+        if lower.hasPrefix("models/") {
+            return String(trimmed.dropFirst("models/".count))
+        }
+        return trimmed
     }
 
     func clearHistory() {
@@ -202,11 +222,18 @@ final class AMMAiCopilotService: ObservableObject {
                 ))
                 return
             }
+            let effectiveModel = Self.migrateDeprecatedModelIfNeeded(selectedModel, for: .gemini)
+            if effectiveModel != selectedModel {
+                selectedModel = effectiveModel
+            }
             do {
-                let (reply, logs) = try await runGeminiAgent(prompt: prompt, context: contextText, apiKey: key, model: selectedModel, viewModel: viewModel, onOpenToolboxAction: onOpenToolboxAction)
-                messages.append(AMMAiChatMessage(isUser: false, text: reply, providerLabel: "Gemini (\(selectedModel))", toolLogs: logs, timestamp: Date()))
+                let (reply, logs, usedModel) = try await runGeminiAgent(prompt: prompt, context: contextText, apiKey: key, model: effectiveModel, viewModel: viewModel, onOpenToolboxAction: onOpenToolboxAction)
+                if usedModel != selectedModel {
+                    selectedModel = usedModel
+                }
+                messages.append(AMMAiChatMessage(isUser: false, text: reply, providerLabel: "Gemini (\(usedModel))", toolLogs: logs, timestamp: Date()))
             } catch {
-                messages.append(AMMAiChatMessage(isUser: false, text: "Gagal menghubungi Gemini: \(error.localizedDescription)\n\nTips: Anda bisa beralih ke mode 'Offline AI' jika sedang tanpa sinyal di pit.", providerLabel: "Gemini Error", toolLogs: [], timestamp: Date()))
+                messages.append(AMMAiChatMessage(isUser: false, text: "Gagal menghubungi Gemini: \(error.localizedDescription)\n\nTips: Pastikan model aktif adalah `gemini-3.5-flash-lite` atau `gemini-helium`, atau beralih ke mode 'Offline AI' jika sedang tanpa sinyal di pit.", providerLabel: "Gemini Error", toolLogs: [], timestamp: Date()))
             }
 
         case .openai, .localLlm:
@@ -815,7 +842,7 @@ final class AMMAiCopilotService: ObservableObject {
         }
     }
 
-    // MARK: - 2. Google Gemini API Agentic Function Calling (API Key OR OAuth Bearer Token)
+    // MARK: - 2. Google Gemini Interactions API Agentic Function Calling (API Key OR OAuth Bearer Token)
 
     private func runGeminiAgent(
         prompt: String,
@@ -824,46 +851,114 @@ final class AMMAiCopilotService: ObservableObject {
         model: String,
         viewModel: MapViewModel,
         onOpenToolboxAction: @escaping (IPadSuperToolboxAction) -> Void
-    ) async throws -> (String, [AMMAiToolExecutionLog]) {
-        let isOAuthBearer = apiKey.hasPrefix("ya29.")
-        let urlString = isOAuthBearer
-            ? "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent"
-            : "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)"
-        guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+    ) async throws -> (String, [AMMAiToolExecutionLog], String) {
+        let fallbackModel = "gemini-3.5-flash-lite"
+        var candidates: [(endpoint: String, model: String)] = [
+            ("https://generativelanguage.googleapis.com/v1/interactions", model)
+        ]
+        if model != fallbackModel {
+            candidates.append(("https://generativelanguage.googleapis.com/v1/interactions", fallbackModel))
+        }
+        candidates.append(("https://generativelanguage.googleapis.com/v1beta/interactions", fallbackModel))
 
-        var req = URLRequest(url: url, timeoutInterval: 35)
+        var lastError: Error?
+        for (idx, attempt) in candidates.enumerated() {
+            do {
+                let (reply, logs) = try await performGeminiInteractionCall(
+                    endpoint: attempt.endpoint,
+                    prompt: prompt,
+                    context: context,
+                    apiKey: apiKey,
+                    model: attempt.model,
+                    viewModel: viewModel,
+                    onOpenToolboxAction: onOpenToolboxAction
+                )
+                return (reply, logs, attempt.model)
+            } catch let err as NSError {
+                lastError = err
+                let canFallback = (err.code == 404 || err.code == 403 || err.code == 400) && idx < candidates.count - 1
+                if !canFallback {
+                    throw err
+                }
+            }
+        }
+        throw lastError ?? NSError(domain: "Gemini", code: 404, userInfo: [NSLocalizedDescriptionKey: "Model Gemini tidak tersedia untuk API Key ini."])
+    }
+
+    private func performGeminiInteractionCall(
+        endpoint: String,
+        prompt: String,
+        context: String,
+        apiKey: String,
+        model: String,
+        viewModel: MapViewModel,
+        onOpenToolboxAction: @escaping (IPadSuperToolboxAction) -> Void
+    ) async throws -> (String, [AMMAiToolExecutionLog]) {
+        guard let url = URL(string: endpoint) else { throw URLError(.badURL) }
+
+        let isOAuthBearer = apiKey.hasPrefix("ya29.")
+        var req = URLRequest(url: url, timeoutInterval: 40)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if isOAuthBearer { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+        req.setValue("2026-05-20", forHTTPHeaderField: "Api-Revision")
+        if isOAuthBearer {
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        } else {
+            req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        }
+
+        let interactionTools: [[String: Any]] = toolSchemas.map { schema in
+            var t = schema
+            t["type"] = "function"
+            return t
+        }
 
         let body: [String: Any] = [
-            "system_instruction": ["parts": [["text": systemPrompt + "\n\n" + context]]],
-            "contents": [["role": "user", "parts": [["text": prompt]]]],
-            "tools": [["functionDeclarations": toolSchemas]]
+            "model": model,
+            "system_instruction": systemPrompt + "\n\n" + context,
+            "input": prompt,
+            "tools": interactionTools
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, resp) = try await URLSession.shared.data(for: req)
         try checkHttpStatus(resp, data: data)
 
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let candidates = json["candidates"] as? [[String: Any]],
-              let content = candidates.first?["content"] as? [String: Any],
-              let parts = content["parts"] as? [[String: Any]] else {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NSError(domain: "Gemini", code: 2, userInfo: [NSLocalizedDescriptionKey: "Respons Gemini tidak valid."])
         }
 
         var logs: [AMMAiToolExecutionLog] = []
         var textReplies: [String] = []
-        for part in parts {
-            if let fc = part["functionCall"] as? [String: Any], let fname = fc["name"] as? String {
-                let fargs = (fc["args"] as? [String: Any]) ?? [:]
+
+        // Interactions API v1/v1beta steps schema (primary) + legacy outputs schema (fallback)
+        let items = (json["steps"] as? [[String: Any]]) ?? (json["outputs"] as? [[String: Any]]) ?? []
+        for item in items {
+            let itemType = (item["type"] as? String) ?? ""
+            if itemType == "function_call", let fname = item["name"] as? String {
+                let fargs = (item["arguments"] as? [String: Any]) ?? (item["args"] as? [String: Any]) ?? [:]
                 logs.append(executeTool(name: fname, args: fargs, viewModel: viewModel, onOpenToolboxAction: onOpenToolboxAction))
-            }
-            if let txt = part["text"] as? String, !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                textReplies.append(txt)
+            } else if itemType == "model_output", let contentArr = item["content"] as? [[String: Any]] {
+                for part in contentArr {
+                    if (part["type"] as? String) == "text",
+                       let txt = part["text"] as? String,
+                       !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        textReplies.append(txt.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                }
+            } else if itemType == "text",
+                      let txt = item["text"] as? String,
+                      !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                textReplies.append(txt.trimmingCharacters(in: .whitespacesAndNewlines))
             }
         }
+
+        if logs.isEmpty && textReplies.isEmpty,
+           let directText = json["output_text"] as? String,
+           !directText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            textReplies.append(directText.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
         let finalReply = textReplies.isEmpty
             ? logs.map { ($0.succeeded ? "✅ " : "⚠️ ") + $0.summary }.joined(separator: "\n\n")
             : textReplies.joined(separator: "\n\n")
