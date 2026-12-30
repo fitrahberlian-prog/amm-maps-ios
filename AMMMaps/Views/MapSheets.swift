@@ -847,7 +847,7 @@ struct LayersAndPointsSheet: View {
 
     private var filteredPlacemarks: [UserPlacemark] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let startOfTodayMs = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000.0)
+        let startOfTodaySec = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
         return viewModel.placemarks.filter { pm in
             let matchQ = q.isEmpty ||
                 pm.title.lowercased().contains(q) ||
@@ -858,7 +858,7 @@ struct LayersAndPointsSheet: View {
                 pm.category.lowercased().contains(q)
             let matchG = selectedGradeFilter == nil || pm.oreGrade.caseInsensitiveCompare(selectedGradeFilter!) == .orderedSame
             let matchM = selectedMethodFilter == nil || pm.miningMethod.caseInsensitiveCompare(selectedMethodFilter!) == .orderedSame
-            let matchT = !todayOnly || pm.createdAtMs >= startOfTodayMs
+            let matchT = !todayOnly || pm.createdAt >= startOfTodaySec
             return matchQ && matchG && matchM && matchT
         }
     }

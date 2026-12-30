@@ -52,7 +52,8 @@ struct AreaTonnageCalculatorSheet: View {
                         Picker("Pilih Poligon Peta", selection: $selectedFeatureId) {
                             Text("Input Luas Manual").tag("")
                             ForEach(polygonFeatures) { f in
-                                Text("\(f.name) (\(String(format: "%.1f m²", computePolygonAreaM2(f.coordinates))))").tag(f.id)
+                                let label = "\(f.title) (\(String(format: "%.1f m²", f.areaSquareMeters)))"
+                                Text(label).tag(f.id)
                             }
                         }
                     } else {

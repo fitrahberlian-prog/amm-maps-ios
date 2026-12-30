@@ -1125,7 +1125,7 @@ final class MapViewModel: ObservableObject {
                     pm.category,
                     pm.symbolId,
                     pm.description,
-                    df.string(from: Date(timeIntervalSince1970: Double(pm.createdAtMs) / 1000.0))
+                    df.string(from: Date(timeIntervalSince1970: pm.createdAt))
                 ]
                 lines.append(cols.map(esc).joined(separator: ","))
             }
