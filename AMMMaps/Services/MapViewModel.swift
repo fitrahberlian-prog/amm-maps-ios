@@ -91,6 +91,15 @@ final class MapViewModel: ObservableObject {
     @Published var vertexSnappingEnabled: Bool = true
     @Published var freehandSketchEnabled: Bool = false
 
+    // v5.3.0 Field Upgrades (iPhone & iPad)
+    @Published var isTouchLocked: Bool = false
+    @Published var showBingSatelliteUnderlay: Bool = false
+    @Published var outOfBoundsGpsBanner: Bool = false
+    @Published var stakeoutQueue: [StakeoutTarget] = []
+    @Published var stakeoutQueueIndex: Int = 0
+    @Published var completedStakeoutLabels: Set<String> = []
+    private var stakeoutArrivedSince: Date? = nil
+
     let locationManager = LocationElevationManager()
     let handoffManager = HandoffManager.shared
     private let repo = MapRepository.shared
@@ -152,6 +161,37 @@ final class MapViewModel: ObservableObject {
             total += GeoMath.distanceMeters(measurePoints[i], measurePoints[i + 1])
         }
         return total
+    }
+
+    /// Computes elevation difference (ΔRL in meters), slope percentage (%), and slope angle (°)
+    /// between first & last measure points by using explicit point altitude or snapping to nearest pin within 25m.
+    var measureElevationAndSlope: (deltaRL: Double, slopePct: Double, slopeDeg: Double)? {
+        guard measurePoints.count >= 2,
+              let first = measurePoints.first,
+              let last = measurePoints.last else { return nil }
+        let horiz = totalMeasureDistanceMeters
+        guard horiz > 0.1 else { return nil }
+
+        func resolveElev(_ g: GeoPoint) -> Double? {
+            if let alt = g.altitude { return alt }
+            var bestD = 25.0
+            var bestZ: Double? = nil
+            for pm in placemarks {
+                guard let z = pm.altitude else { continue }
+                let d = GeoMath.distanceMeters(g, GeoPoint(latitude: pm.latitude, longitude: pm.longitude))
+                if d < bestD {
+                    bestD = d
+                    bestZ = z
+                }
+            }
+            return bestZ
+        }
+
+        guard let z1 = resolveElev(first), let z2 = resolveElev(last) else { return nil }
+        let dRL = z2 - z1
+        let pct = (abs(dRL) / horiz) * 100.0
+        let deg = atan2(abs(dRL), horiz) * 180.0 / .pi
+        return (dRL, pct, deg)
     }
 
     func effectiveUtmZone(for point: GeoPoint?) -> IndonesiaUtmZone {
@@ -846,14 +886,63 @@ final class MapViewModel: ObservableObject {
         return repo.savePhotoImage(finalImg)
     }
 
-    // MARK: - Stakeout XY
+    // MARK: - Stakeout XY & Multi-Point Sequential Stakeout (v5.3.0)
 
-    func startStakeout(_ target: StakeoutTarget) {
+    func startStakeout(_ target: StakeoutTarget, preserveQueue: Bool = false) {
         stakeoutTarget = target
+        if !preserveQueue {
+            stakeoutQueue = []
+            stakeoutQueueIndex = 0
+        }
+        stakeoutArrivedSince = nil
         selectedPlacemark = nil
         toolMode = .normal
+        locationManager.requestPermissionAndStart()
+        syncBackgroundLocationMode()
         focusOnGeoPoint(target.geoPoint, zoom: activeMap?.isOsmMap == true ? 17.5 : 4.0)
         showToast("Stakeout aktif ke '\(target.label)'")
+    }
+
+    func startMultiPointStakeout(_ list: [UserPlacemark]) {
+        guard !list.isEmpty else {
+            showToast("Pilih minimal 1 titik untuk Multi-Stakeout")
+            return
+        }
+        let queue: [StakeoutTarget] = list.map { pm in
+            let geo = GeoPoint(latitude: pm.latitude, longitude: pm.longitude, altitude: pm.altitude)
+            let zone = effectiveUtmZone(for: geo)
+            let summary = GeoMath.formatCoordinate(geo, format: .utm, utmZonePref: zone)
+            return StakeoutTarget(label: pm.title, geoPoint: geo, inputSummary: summary, utmZone: zone)
+        }
+        stakeoutQueue = queue
+        stakeoutQueueIndex = 0
+        completedStakeoutLabels = []
+        if let first = queue.first {
+            startStakeout(first, preserveQueue: true)
+            showToast("Multi-Stakeout dimulai: \(queue.count) patok berurutan")
+        }
+    }
+
+    func advanceStakeoutQueue(markCurrentDone: Bool = true) {
+        if markCurrentDone, let cur = stakeoutTarget {
+            completedStakeoutLabels.insert(cur.label)
+        }
+        let nextIdx = stakeoutQueueIndex + 1
+        if nextIdx < stakeoutQueue.count {
+            stakeoutQueueIndex = nextIdx
+            let nextTarget = stakeoutQueue[nextIdx]
+            startStakeout(nextTarget, preserveQueue: true)
+            showToast("Patok \(nextIdx + 1)/\(stakeoutQueue.count): \(nextTarget.label)")
+        } else {
+            let total = stakeoutQueue.count
+            stakeoutTarget = nil
+            stakeoutQueue = []
+            stakeoutQueueIndex = 0
+            stakeoutArrivedSince = nil
+            LiveActivityBannerService.shared.clearStakeoutBanner()
+            syncBackgroundLocationMode()
+            showToast("Semua \(total) patok selesai di-stakeout!")
+        }
     }
 
     func startStakeoutToPlacemark(_ pm: UserPlacemark) {
@@ -882,7 +971,11 @@ final class MapViewModel: ObservableObject {
 
     func clearStakeout() {
         stakeoutTarget = nil
+        stakeoutQueue = []
+        stakeoutQueueIndex = 0
+        stakeoutArrivedSince = nil
         LiveActivityBannerService.shared.clearStakeoutBanner()
+        syncBackgroundLocationMode()
         showToast("Stakeout selesai")
     }
 
@@ -951,22 +1044,111 @@ final class MapViewModel: ObservableObject {
             showToast("Menunggu sinyal GPS...")
             return
         }
-        // Pertahankan skala zoom saat ini (jangan zoom out saat klik lokasi GPS)
-        focusOnGeoPoint(geo, zoom: nil)
+        guard let map = activeMap else { return }
+        if map.isOsmMap {
+            outOfBoundsGpsBanner = false
+            osmJump = OsmJumpRequest(targetGeo: geo, targetZoom: nil)
+            return
+        }
+        guard map.transform.isGeoreferenced,
+              let pagePt = map.transform.geoToPage(lat: geo.latitude, lon: geo.longitude),
+              pagePt.x >= -0.05 && pagePt.x <= 1.05 && pagePt.y >= -0.05 && pagePt.y <= 1.05 else {
+            outOfBoundsGpsBanner = true
+            showToast("Peta di luar lokasi GPS")
+            return
+        }
+        outOfBoundsGpsBanner = false
+        cameraJump = CameraJumpRequest(targetPagePoint: pagePt, targetZoom: nil)
     }
 
     func focusOnGeoPoint(_ geo: GeoPoint, zoom: Double? = nil) {
         guard let map = activeMap else { return }
         if map.isOsmMap {
             osmJump = OsmJumpRequest(targetGeo: geo, targetZoom: zoom)
-        } else if let pagePt = map.transform.geoToPage(lat: geo.latitude, lon: geo.longitude) {
+        } else if let pagePt = map.transform.geoToPage(lat: geo.latitude, lon: geo.longitude),
+                  pagePt.x >= -0.15 && pagePt.x <= 1.15 && pagePt.y >= -0.15 && pagePt.y <= 1.15 {
             cameraJump = CameraJumpRequest(
                 targetPagePoint: pagePt,
                 targetZoom: zoom.map { CGFloat($0) }
             )
         } else {
-            showToast("Koordinat berada di luar area peta GeoPDF ini")
+            showToast("Peta di luar lokasi GPS / koordinat target")
         }
+    }
+
+    func toggleTouchLock() {
+        isTouchLocked.toggle()
+        showToast(isTouchLocked ? "Layar peta dikunci (Mode Hujan / Sarung Tangan)" : "Kunci layar dibuka")
+    }
+
+    func toggleBingSatelliteUnderlay() {
+        showBingSatelliteUnderlay.toggle()
+        if showBingSatelliteUnderlay && rasterOpacity > 0.92 {
+            rasterOpacity = 0.72
+        } else if !showBingSatelliteUnderlay {
+            rasterOpacity = 1.0
+        }
+        showToast(showBingSatelliteUnderlay ? "Underlay Satelit Bing aktif" : "Underlay Satelit Bing dimatikan")
+    }
+
+    func exportPlacemarksCsv(destination: ExportDestination = .otherPlatforms) {
+        guard let map = activeMap else { return }
+        guard !placemarks.isEmpty else {
+            showToast("Belum ada titik untuk diekspor ke CSV")
+            return
+        }
+        let pms = placemarks
+        let zone = effectiveUtmZone(for: nil)
+        busyMessage = "Mengekspor CSV (Excel)..."
+        Task.detached(priority: .userInitiated) {
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            var lines: [String] = ["\u{FEFF}No,Nama,Zona_UTM,Easting_X,Northing_Y,Latitude,Longitude,Elevasi_RL,Grade,Selektivitas,Assay,Kategori,Simbol,Keterangan,Waktu"]
+            func esc(_ s: String) -> String {
+                (s.contains(",") || s.contains("\"") || s.contains("\n")) ? "\"\(s.replacingOccurrences(of: "\"", with: "\"\""))\"" : s
+            }
+            for (idx, pm) in pms.enumerated() {
+                let utm = ProjectionMath.wgs84ToUtm(latDeg: pm.latitude, lonDeg: pm.longitude, forcedZone: zone.zone, forcedSouthern: zone.isSouthern)
+                let hemi = utm.isSouthern ? "S" : "N"
+                let cols: [String] = [
+                    "\(idx + 1)",
+                    pm.title,
+                    "\(utm.zone)\(hemi)",
+                    String(format: "%.2f", utm.easting),
+                    String(format: "%.2f", utm.northing),
+                    String(format: "%.6f", pm.latitude),
+                    String(format: "%.6f", pm.longitude),
+                    pm.altitude.map { String(format: "%.2f", $0) } ?? "",
+                    pm.oreGrade,
+                    pm.miningMethod,
+                    pm.assayValue,
+                    pm.category,
+                    pm.symbolId,
+                    pm.description,
+                    df.string(from: Date(timeIntervalSince1970: Double(pm.createdAtMs) / 1000.0))
+                ]
+                lines.append(cols.map(esc).joined(separator: ","))
+            }
+            let safeName = map.name.replacingOccurrences(of: " ", with: "_").prefix(36)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName)_AMM_Points.csv")
+            do {
+                try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.pendingExport = PendingExportPayload(url: url, destination: destination)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.busyMessage = nil
+                    self?.showToast("Gagal ekspor CSV: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func syncBackgroundLocationMode() {
+        let needsBg = (stakeoutTarget != nil) || hazardZones.contains(where: \.isEnabled)
+        locationManager.setBackgroundTrackingEnabled(needsBg)
     }
 
     func focusOnPlacemark(_ pm: UserPlacemark) {
@@ -1871,11 +2053,42 @@ final class MapViewModel: ObservableObject {
         guard gps.hasFix, let lat = gps.latitude, let lon = gps.longitude else { return }
         let userGeo = GeoPoint(latitude: lat, longitude: lon, altitude: gps.altitudeMeters)
 
-        // 1. Live Lock Screen Banner for active Stakeout
+        // Auto-dismiss out-of-bounds banner once GPS enters map area
+        if let map = activeMap, !map.isOsmMap, map.transform.isGeoreferenced, outOfBoundsGpsBanner {
+            if let pt = map.transform.geoToPage(lat: lat, lon: lon),
+               pt.x >= -0.05 && pt.x <= 1.05 && pt.y >= -0.05 && pt.y <= 1.05 {
+                outOfBoundsGpsBanner = false
+            }
+        }
+
+        // 1. Live Dynamic Island & Lock Screen Banner for active Stakeout + Auto-Next <= 20cm
         if let st = stakeoutTarget {
             let dist = GeoMath.distanceMeters(userGeo, st.geoPoint)
             let brg = GeoMath.bearingDegrees(userGeo, st.geoPoint)
-            LiveActivityBannerService.shared.updateStakeoutBanner(label: st.label, distanceMeters: dist, bearingDeg: brg)
+            let qProg = stakeoutQueue.count > 1 ? "\(stakeoutQueueIndex + 1)/\(stakeoutQueue.count)" : ""
+
+            // Only show stakeout on Dynamic Island if not overridden by an urgent Unsafe Radius alert
+            if geofenceAlert?.isInside != true {
+                LiveActivityBannerService.shared.updateStakeoutBanner(
+                    label: st.label,
+                    distanceMeters: dist,
+                    bearingDeg: brg,
+                    queueProgress: qProg
+                )
+            }
+
+            if stakeoutQueue.count > 1 && dist <= 0.20 {
+                if let since = stakeoutArrivedSince {
+                    if Date().timeIntervalSince(since) >= 2.0 {
+                        stakeoutArrivedSince = nil
+                        advanceStakeoutQueue(markCurrentDone: true)
+                    }
+                } else {
+                    stakeoutArrivedSince = Date()
+                }
+            } else {
+                stakeoutArrivedSince = nil
+            }
         }
 
         // 2. Instant Unsafe Radius evaluation
@@ -1885,6 +2098,7 @@ final class MapViewModel: ObservableObject {
     func reEvaluateHazardZonesNow(gps: GpsLocationState? = nil) {
         let g = gps ?? gpsState
         let activeZones = hazardZones.filter(\.isEnabled)
+        syncBackgroundLocationMode()
         if g.hasFix, let lat = g.latitude, let lon = g.longitude, !activeZones.isEmpty {
             let userGeo = GeoPoint(latitude: lat, longitude: lon, altitude: g.altitudeMeters)
             let prev = geofenceAlert
@@ -1893,11 +2107,23 @@ final class MapViewModel: ObservableObject {
                 if prev?.isInside == true && alert?.isInside != true {
                     unsafeRadiusMuted = false
                     LiveActivityBannerService.shared.stopUnsafeRadiusSpeech()
+                    if stakeoutTarget == nil {
+                        LiveActivityBannerService.shared.clearUnsafeRadiusBanner()
+                    }
                 }
                 geofenceAlert = alert
                 if let a = alert, a.isInside, prev?.isInside != true, !unsafeRadiusMuted {
                     LiveActivityBannerService.shared.triggerUnsafeRadiusAlert()
                 }
+            }
+            if let a = alert {
+                LiveActivityBannerService.shared.updateUnsafeRadiusIsland(
+                    zoneName: a.zoneName,
+                    isInside: a.isInside,
+                    distanceMeters: a.distanceToEdgeMeters
+                )
+            } else if stakeoutTarget == nil {
+                LiveActivityBannerService.shared.clearUnsafeRadiusBanner()
             }
         } else {
             if geofenceAlert != nil || unsafeRadiusMuted {
@@ -1905,6 +2131,9 @@ final class MapViewModel: ObservableObject {
                 unsafeRadiusMuted = false
             }
             LiveActivityBannerService.shared.stopUnsafeRadiusSpeech()
+            if stakeoutTarget == nil {
+                LiveActivityBannerService.shared.clearUnsafeRadiusBanner()
+            }
         }
     }
 

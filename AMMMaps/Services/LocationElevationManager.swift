@@ -86,6 +86,16 @@ final class LocationElevationManager: NSObject, ObservableObject, CLLocationMana
         }
     }
 
+    func setBackgroundTrackingEnabled(_ enabled: Bool) {
+        let status = locationManager.authorizationStatus
+        if enabled && status == .authorizedWhenInUse {
+            locationManager.requestAlwaysAuthorization()
+        }
+        locationManager.allowsBackgroundLocationUpdates = enabled
+        locationManager.pausesLocationUpdatesAutomatically = !enabled
+        locationManager.showsBackgroundLocationIndicator = enabled
+    }
+
     func startUpdates() {
         locationManager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() {
@@ -112,6 +122,8 @@ final class LocationElevationManager: NSObject, ObservableObject, CLLocationMana
     }
 
     func stop() {
+        locationManager.allowsBackgroundLocationUpdates = false
+        locationManager.showsBackgroundLocationIndicator = false
         locationManager.stopUpdatingLocation()
         locationManager.stopUpdatingHeading()
         if barometerSupported {

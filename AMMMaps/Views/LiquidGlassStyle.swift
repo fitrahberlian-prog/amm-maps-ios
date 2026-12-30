@@ -5,7 +5,7 @@ import UIKit
 /// Automatic short app version formatter (e.g. "5.1.0" -> "5.1").
 enum AMMAppVersion {
     static var full: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "5.2.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "5.3.0"
     }
 
     static var short: String {
@@ -389,12 +389,7 @@ struct CartographicScaleBarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Color(hex: 0x0F172A, alpha: 0.84))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.8)
-        )
+        .ammLiquidGlass(cornerRadius: 10, isDark: true, tint: Color(hex: 0x0F172A))
     }
 }
 

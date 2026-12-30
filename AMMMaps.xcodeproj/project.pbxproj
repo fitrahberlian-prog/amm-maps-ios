@@ -64,7 +64,36 @@
 		F90CDEE045313556E4AD4DCA /* ARStakeoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FFA9E77DC1E8FB4F6A4AEF6 /* ARStakeoutView.swift */; };
 		B8CE60EC551C33B1CCD0B329 /* LidarSlopeStockpileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD3A0420B2D1B1E78433D64F /* LidarSlopeStockpileView.swift */; };
 		5F0D63CF19F204501EC63676 /* IPadEngineeringStudioSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFBE92012409104F881C2FC /* IPadEngineeringStudioSheets.swift */; };
+		53B000010000000000000001 /* AMMLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F000010000000000000001 /* AMMLiveActivityAttributes.swift */; };
+		53B000020000000000000002 /* AMMLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F000010000000000000001 /* AMMLiveActivityAttributes.swift */; };
+		53B000030000000000000003 /* IPadV53ToolsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F000020000000000000002 /* IPadV53ToolsViews.swift */; };
+		53B000040000000000000004 /* AMMMapsLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F000030000000000000003 /* AMMMapsLiveActivityWidget.swift */; };
+		53B000050000000000000005 /* AMMMapsLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 53F000050000000000000005 /* AMMMapsLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		53D000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C57A35386DA3C63A84D80162 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 53A000010000000000000001;
+			remoteInfo = AMMMapsLiveActivity;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		53E000040000000000000004 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				53B000050000000000000005 /* AMMMapsLiveActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		E93E18A24A13627602D3332C /* AMMMapsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMMMapsApp.swift; sourceTree = "<group>"; };
@@ -126,10 +155,22 @@
 		5FFA9E77DC1E8FB4F6A4AEF6 /* ARStakeoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARStakeoutView.swift; sourceTree = "<group>"; };
 		BD3A0420B2D1B1E78433D64F /* LidarSlopeStockpileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LidarSlopeStockpileView.swift; sourceTree = "<group>"; };
 		6AFBE92012409104F881C2FC /* IPadEngineeringStudioSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadEngineeringStudioSheets.swift; sourceTree = "<group>"; };
+		53F000010000000000000001 /* AMMLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMMLiveActivityAttributes.swift; sourceTree = "<group>"; };
+		53F000020000000000000002 /* IPadV53ToolsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadV53ToolsViews.swift; sourceTree = "<group>"; };
+		53F000030000000000000003 /* AMMMapsLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMMMapsLiveActivityWidget.swift; sourceTree = "<group>"; };
+		53F000040000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		53F000050000000000000005 /* AMMMapsLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AMMMapsLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		CF5BDB0BEAFE176F9629192A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		53E000020000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -143,8 +184,18 @@
 			isa = PBXGroup;
 			children = (
 				4C87EB1D0BFF83D47A3AF34A /* AMMMaps */,
+				53G000010000000000000001 /* AMMMapsLiveActivity */,
 				5151B46607EBC8890D8DFCC2 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		53G000010000000000000001 /* AMMMapsLiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				53F000030000000000000003 /* AMMMapsLiveActivityWidget.swift */,
+				53F000040000000000000004 /* Info.plist */,
+			);
+			path = AMMMapsLiveActivity;
 			sourceTree = "<group>";
 		};
 		4C87EB1D0BFF83D47A3AF34A /* AMMMaps */ = {
@@ -174,6 +225,7 @@
 			isa = PBXGroup;
 			children = (
 				4ACD722F9EE2D0500FE8B77E /* AMMMaps.app */,
+				53F000050000000000000005 /* AMMMapsLiveActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -195,6 +247,7 @@
 				686E5103D4E0F559B4B2C5E8 /* MapModels.swift */,
 				BE755BCB3055CD68356E7D37 /* QgisDigitizeModels.swift */,
 				41B100010000000000000001 /* Mining3DModels.swift */,
+				53F000010000000000000001 /* AMMLiveActivityAttributes.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -272,6 +325,7 @@
 				3CC46E9AFFAB0EF3AD1EFFD3 /* QgisPanelsAndSheets.swift */,
 				C09455DAE81E60A764E6AB89 /* IPadQgisWorkspaceView.swift */,
 				41B100080000000000000008 /* Mining3DSceneView.swift */,
+				53F000020000000000000002 /* IPadV53ToolsViews.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -286,15 +340,34 @@
 				1CDF2F71A52B082132B04DFF /* Sources */,
 				CF5BDB0BEAFE176F9629192A /* Frameworks */,
 				C02F1309AF4906C92F1EAD44 /* Resources */,
+				53E000040000000000000004 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				53D000020000000000000002 /* PBXTargetDependency */,
 			);
 			name = AMMMaps;
 			productName = AMMMaps;
 			productReference = 4ACD722F9EE2D0500FE8B77E /* AMMMaps.app */;
 			productType = "com.apple.product-type.application";
+		};
+		53A000010000000000000001 /* AMMMapsLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 53C000030000000000000003 /* Build configuration list for PBXNativeTarget "AMMMapsLiveActivity" */;
+			buildPhases = (
+				53E000010000000000000001 /* Sources */,
+				53E000020000000000000002 /* Frameworks */,
+				53E000030000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AMMMapsLiveActivity;
+			productName = AMMMapsLiveActivity;
+			productReference = 53F000050000000000000005 /* AMMMapsLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -307,6 +380,9 @@
 				LastUpgradeCheck = 1500;
 				TargetAttributes = {
 					2E4D1F8DD1A713E2C2D688B6 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					53A000010000000000000001 = {
 						CreatedOnToolsVersion = 15.0;
 					};
 				};
@@ -326,6 +402,7 @@
 			projectRoot = "";
 			targets = (
 				2E4D1F8DD1A713E2C2D688B6 /* AMMMaps */,
+				53A000010000000000000001 /* AMMMapsLiveActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -337,6 +414,13 @@
 			files = (
 				1FE5257E5A0B1396C15535F6 /* Assets.xcassets in Resources */,
 				DD0DC3C5ECD57EE684C5F56C /* avenza_icons in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		53E000030000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -402,10 +486,29 @@
 				41A100060000000000000006 /* GeoTiffTerrainAnalyzer.swift in Sources */,
 				41A100070000000000000007 /* QgisProjectParser.swift in Sources */,
 				41A100080000000000000008 /* Mining3DSceneView.swift in Sources */,
+				53B000010000000000000001 /* AMMLiveActivityAttributes.swift in Sources */,
+				53B000030000000000000003 /* IPadV53ToolsViews.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		53E000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				53B000040000000000000004 /* AMMMapsLiveActivityWidget.swift in Sources */,
+				53B000020000000000000002 /* AMMLiveActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		53D000020000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 53A000010000000000000001 /* AMMMapsLiveActivity */;
+			targetProxy = 53D000010000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		855D4B0C75ECD556474FD8F5 /* Debug */ = {
@@ -452,7 +555,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 520;
+				CURRENT_PROJECT_VERSION = 530;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMaps/App/Info.plist;
@@ -461,7 +564,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 5.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -481,7 +584,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 520;
+				CURRENT_PROJECT_VERSION = 530;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMaps/App/Info.plist;
@@ -490,7 +593,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 5.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -502,6 +605,60 @@
 					"-lsqlite3",
 				);
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		53C000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 530;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AMMMapsLiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 5.3.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps.liveactivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				WRAPPER_EXTENSION = appex;
+			};
+			name = Debug;
+		};
+		53C000020000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 530;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AMMMapsLiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 5.3.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps.liveactivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				WRAPPER_EXTENSION = appex;
 			};
 			name = Release;
 		};
@@ -522,6 +679,15 @@
 			buildConfigurations = (
 				112DB64EE5DD2663C7F9CA6C /* Debug */,
 				1DD7FB0A527F4C0E67C68D57 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		53C000030000000000000003 /* Build configuration list for PBXNativeTarget "AMMMapsLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				53C000010000000000000001 /* Debug */,
+				53C000020000000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

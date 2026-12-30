@@ -36,6 +36,8 @@ struct IPadQgisWorkspaceView: View {
     @State private var showArStakeoutSheet = false
     @State private var showLidarSheet = false
     @State private var showGeofenceSheet = false
+    @State private var showAreaTonnageSheet = false
+    @State private var showSplitCompareSheet = false
     @State private var dismissedCompassAlert = false
 
     @State private var zoomCommand: MapZoomCommand? = nil
@@ -57,6 +59,8 @@ struct IPadQgisWorkspaceView: View {
                 onOpenCrossSection: { showCrossSectionSheet = true },
                 onOpenCutFill: { showCutFillSheet = true },
                 onOpenDrillhole: { showDrillholeSheet = true },
+                onOpenAreaTonnage: { showAreaTonnageSheet = true },
+                onOpenSplitCompare: { showSplitCompareSheet = true },
                 onOpenArStakeout: { showArStakeoutSheet = true },
                 onOpenLidar: { showLidarSheet = true },
                 onOpenGeofence: { showGeofenceSheet = true },
@@ -147,6 +151,8 @@ struct IPadQgisWorkspaceView: View {
             showCrossSectionSheet: $showCrossSectionSheet,
             showCutFillSheet: $showCutFillSheet,
             showDrillholeSheet: $showDrillholeSheet,
+            showAreaTonnageSheet: $showAreaTonnageSheet,
+            showSplitCompareSheet: $showSplitCompareSheet,
             showArStakeoutSheet: $showArStakeoutSheet,
             showLidarSheet: $showLidarSheet,
             showGeofenceSheet: $showGeofenceSheet
@@ -198,9 +204,56 @@ struct IPadQgisWorkspaceView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                    .background(Color(hex: 0xB91C1C, alpha: 0.94))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .ammLiquidGlass(cornerRadius: 12, isDark: true, tint: Color(hex: 0xB91C1C))
                     .frame(maxWidth: 660)
+                }
+
+                if viewModel.outOfBoundsGpsBanner {
+                    HStack(spacing: 8) {
+                        Image(systemName: "location.slash.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(.white)
+                        Text("Peta di luar lokasi GPS")
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(.white)
+                        Spacer()
+                        Button {
+                            viewModel.outOfBoundsGpsBanner = false
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(.white.opacity(0.85))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .ammLiquidGlass(cornerRadius: 12, isDark: true, tint: Color(hex: 0xD97706))
+                    .frame(maxWidth: 460)
+                }
+
+                if viewModel.isTouchLocked {
+                    HStack(spacing: 10) {
+                        Image(systemName: "drop.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(Color(hex: 0x38BDF8))
+                        Text("Layar Terkunci (Mode Hujan)")
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(.white)
+                        Spacer()
+                        Button("Buka Kunci") {
+                            viewModel.toggleTouchLock()
+                        }
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: 0x0284C7))
+                        .clipShape(Capsule())
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .ammLiquidGlass(cornerRadius: 12, isDark: true, tint: Color(hex: 0x0F172A))
+                    .frame(maxWidth: 460)
                 }
 
                 if let banner = viewModel.handoffBannerMessage {
@@ -240,6 +293,54 @@ struct IPadQgisWorkspaceView: View {
                         if let mpp = liveMetersPerPoint, mpp > 0, mpp.isFinite {
                             CartographicScaleBarView(metersPerPoint: mpp, isDark: isDark)
                         }
+
+                        if !map.isOsmMap && viewModel.showBingSatelliteUnderlay {
+                            HStack(spacing: 10) {
+                                Image(systemName: "square.stack.3d.down.right.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundColor(Color(hex: 0x38BDF8))
+                                Text("Transparansi Peta")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(.white)
+                                Slider(value: $viewModel.rasterOpacity, in: 0.0...1.0)
+                                    .tint(Color(hex: 0x38BDF8))
+                                Text("\(Int((viewModel.rasterOpacity * 100).rounded()))%")
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .foregroundColor(.white)
+                                    .frame(width: 34, alignment: .trailing)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .ammLiquidGlass(cornerRadius: 14, isDark: true, tint: Color(hex: 0x0F172A))
+                            .frame(maxWidth: 360)
+                        }
+
+                        if viewModel.stakeoutQueue.count > 1, let target = viewModel.stakeoutTarget {
+                            HStack(spacing: 8) {
+                                Image(systemName: "list.number")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundColor(Color(hex: 0xFDE68A))
+                                Text("Patok \(viewModel.stakeoutQueueIndex + 1)/\(viewModel.stakeoutQueue.count) • \(target.label)")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button("Patok Berikutnya ✓") {
+                                    viewModel.advanceStakeoutQueue(markCurrentDone: true)
+                                }
+                                .font(.caption2.weight(.bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color(hex: 0x059669))
+                                .clipShape(Capsule())
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .ammLiquidGlass(cornerRadius: 14, isDark: true, tint: Color(hex: 0x0F172A))
+                            .frame(maxWidth: 420)
+                        }
+
                         if let target = viewModel.stakeoutTarget {
                             StakeoutHudCard(
                                 target: target,
@@ -288,6 +389,7 @@ struct IPadQgisWorkspaceView: View {
                 hazardZones: viewModel.hazardZones,
                 mouseSnappingEnabled: viewModel.vertexSnappingEnabled,
                 pencilFreehandEnabled: viewModel.freehandSketchEnabled,
+                isTouchLocked: viewModel.isTouchLocked,
                 onCrosshairChanged: { geo in
                     viewModel.crosshairGeo = geo
                     viewModel.scheduleHandoffBroadcast()
@@ -357,6 +459,8 @@ struct IPadQgisWorkspaceView: View {
                 hazardZones: viewModel.hazardZones,
                 mouseSnappingEnabled: viewModel.vertexSnappingEnabled,
                 pencilFreehandEnabled: viewModel.freehandSketchEnabled,
+                showBingSatelliteUnderlay: viewModel.showBingSatelliteUnderlay,
+                isTouchLocked: viewModel.isTouchLocked,
                 onCrosshairChanged: { geo, pp in
                     viewModel.crosshairGeo = geo
                     latestCrosshairPagePoint = pp
@@ -429,11 +533,7 @@ struct IPadQgisWorkspaceView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color(hex: 0x064E3B, alpha: 0.94))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: 0x34D399).opacity(0.6), lineWidth: 1))
-        )
+        .ammLiquidGlass(cornerRadius: 12, isDark: true, tint: Color(hex: 0x064E3B))
         .frame(maxWidth: 620)
     }
 
@@ -443,7 +543,24 @@ struct IPadQgisWorkspaceView: View {
                 fabButton(icon: "globe.asia.australia.fill", tint: Color(hex: 0x0284C7)) {
                     viewModel.cycleOsmBasemapStyle()
                 }
+            } else if map.transform.isGeoreferenced {
+                fabButton(
+                    icon: "globe.asia.australia.fill",
+                    tint: viewModel.showBingSatelliteUnderlay ? .white : Color(hex: 0x0284C7),
+                    bgTint: viewModel.showBingSatelliteUnderlay ? Color(hex: 0x0284C7) : nil
+                ) {
+                    viewModel.toggleBingSatelliteUnderlay()
+                }
+                .help("Overlay Satelit Bing")
             }
+            fabButton(
+                icon: viewModel.isTouchLocked ? "lock.fill" : "lock.open",
+                tint: viewModel.isTouchLocked ? .white : AMMTheme.onSurface(isDark: isDark),
+                bgTint: viewModel.isTouchLocked ? Color(hex: 0x0284C7) : nil
+            ) {
+                viewModel.toggleTouchLock()
+            }
+            .help("Kunci Layar Mode Hujan")
             fabButton(
                 icon: viewModel.gpsState.hasFix ? "location.fill" : "location",
                 tint: viewModel.gpsState.hasFix ? Color(hex: 0x2563EB) : AMMTheme.onSurface(isDark: isDark)
@@ -462,17 +579,13 @@ struct IPadQgisWorkspaceView: View {
         }
     }
 
-    private func fabButton(icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func fabButton(icon: String, tint: Color, bgTint: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(tint)
                 .frame(width: 42, height: 42)
-                .background(
-                    Circle()
-                        .fill((isDark ? Color(hex: 0x1E293B) : Color.white).opacity(0.95))
-                        .shadow(color: .black.opacity(0.25), radius: 5, x: 0, y: 2)
-                )
+                .ammLiquidGlassCircle(isDark: isDark, tint: bgTint)
         }
     }
 }
@@ -494,6 +607,8 @@ private struct IPadQgisTopRibbon: View {
     let onOpenCrossSection: () -> Void
     let onOpenCutFill: () -> Void
     let onOpenDrillhole: () -> Void
+    let onOpenAreaTonnage: () -> Void
+    let onOpenSplitCompare: () -> Void
     let onOpenArStakeout: () -> Void
     let onOpenLidar: () -> Void
     let onOpenGeofence: () -> Void
@@ -660,6 +775,12 @@ private struct IPadQgisTopRibbon: View {
                 Button(action: onOpenCutFill) {
                     Label("Volume Cut & Fill", systemImage: "scalemass.fill")
                 }
+                Button(action: onOpenAreaTonnage) {
+                    Label("Luas & Tonase Ore (BCM / MT)", systemImage: "hexagon.fill")
+                }
+                Button(action: onOpenSplitCompare) {
+                    Label("Split-Screen Before / After", systemImage: "rectangle.split.2x1")
+                }
                 Button(action: onOpenDrillhole) {
                     Label("3D Drillhole", systemImage: "cylinder.split.1x2.fill")
                 }
@@ -682,7 +803,7 @@ private struct IPadQgisTopRibbon: View {
                 }
                 if AMMDeviceCapabilities.supportsLidar {
                     Button(action: onOpenLidar) {
-                        Label("LiDAR Slope & Volume", systemImage: "cube.transparent")
+                        Label("3D Scanner LiDAR (3D + Vol + GeoTIFF)", systemImage: "cube.transparent")
                     }
                 }
             } label: {
@@ -1587,9 +1708,15 @@ private struct IPadQgisActiveToolHud: View {
                     Text("Ukur Jarak: \(GeoMath.formatDistance(viewModel.totalMeasureDistanceMeters))")
                         .font(.caption.weight(.bold))
                         .foregroundColor(.white)
-                    Text("\(viewModel.measurePoints.count) titik • Geser crosshair atau ketuk peta")
-                        .font(.caption2)
-                        .foregroundColor(.white.opacity(0.8))
+                    if let elevSlope = viewModel.measureElevationAndSlope {
+                        Text(String(format: "ΔRL %+.1f m • Slope %.1f%% (%.1f°)", elevSlope.deltaRL, elevSlope.slopePct, elevSlope.slopeDeg))
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundColor(Color(hex: 0x7DD3FC))
+                    } else {
+                        Text("\(viewModel.measurePoints.count) titik • Geser crosshair atau ketuk peta")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.8))
+                    }
                 }
                 Spacer()
                 if let cg = viewModel.crosshairGeo {
@@ -1645,11 +1772,7 @@ private struct IPadQgisActiveToolHud: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color(hex: 0x0F172A, alpha: 0.94))
-                .shadow(color: .black.opacity(0.3), radius: 8, x: 0, y: 3)
-        )
+        .ammLiquidGlass(cornerRadius: 14, isDark: true, tint: Color(hex: 0x0F172A))
     }
 }
 
@@ -2031,6 +2154,8 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
     @Binding var showCrossSectionSheet: Bool
     @Binding var showCutFillSheet: Bool
     @Binding var showDrillholeSheet: Bool
+    @Binding var showAreaTonnageSheet: Bool
+    @Binding var showSplitCompareSheet: Bool
     @Binding var showArStakeoutSheet: Bool
     @Binding var showLidarSheet: Bool
     @Binding var showGeofenceSheet: Bool
@@ -2046,6 +2171,12 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
             .sheet(isPresented: $showDrillholeSheet) {
                 DrillholeImportSheet(viewModel: viewModel, isDark: isDark)
                     .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showAreaTonnageSheet) {
+                AreaTonnageCalculatorSheet(viewModel: viewModel, isDark: isDark)
+            }
+            .fullScreenCover(isPresented: $showSplitCompareSheet) {
+                SplitMapComparisonSheet(viewModel: viewModel, isDark: isDark)
             }
             .fullScreenCover(isPresented: $showArStakeoutSheet) {
                 ARStakeoutOverlaySheet(viewModel: viewModel, isDark: isDark)

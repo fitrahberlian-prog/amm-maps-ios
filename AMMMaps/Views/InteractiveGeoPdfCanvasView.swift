@@ -32,6 +32,8 @@ struct InteractiveGeoPdfCanvasView: View {
     var hazardZones: [HazardZone] = []
     var mouseSnappingEnabled: Bool = false
     var pencilFreehandEnabled: Bool = false
+    var showBingSatelliteUnderlay: Bool = false
+    var isTouchLocked: Bool = false
 
     let onCrosshairChanged: (GeoPoint?, PagePoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
@@ -48,6 +50,8 @@ struct InteractiveGeoPdfCanvasView: View {
     var onMouseSnapTapGeo: ((GeoPoint) -> Void)? = nil
     var onPencilFreehandCompleted: (([GeoPoint]) -> Void)? = nil
 
+    @ObservedObject private var bingTileManager = OsmTileManager.shared
+
     @State private var baseImage: UIImage? = nil
     @State private var highResTile: HighResPdfTile? = nil
     @State private var tileRenderTask: Task<Void, Never>? = nil
@@ -57,6 +61,7 @@ struct InteractiveGeoPdfCanvasView: View {
     @State private var dragStartOffset: CGSize? = nil
     @State private var pinchStartScale: CGFloat? = nil
     @State private var pinchStartOffset: CGSize? = nil
+    @State private var isPinching: Bool = false
     @State private var canvasSize: CGSize = .zero
     @State private var draggingPlacemark: UserPlacemark? = nil
     @State private var dragPinScreenPos: CGPoint? = nil
@@ -75,6 +80,7 @@ struct InteractiveGeoPdfCanvasView: View {
                 AMMTheme.mapCanvas(isDark: isDark)
 
                 Canvas { context, size in
+                    _ = bingTileManager.revision
                     drawMap(context: &context, size: size)
                 }
                 .contentShape(Rectangle())
@@ -230,7 +236,48 @@ struct InteractiveGeoPdfCanvasView: View {
             height: botRight.y - topLeft.y
         )
 
-        if let img = baseImage {
+        // Optional Bing Aerial Satellite Underlay (georeferenced behind GeoPDF/GeoTIFF)
+        if showBingSatelliteUnderlay && map.transform.isGeoreferenced && size.width > 10 && size.height > 10 {
+            let pMid = screenToPage(CGPoint(x: size.width * 0.5, y: size.height * 0.5), size: size)
+            let pLeft = screenToPage(CGPoint(x: 0, y: size.height * 0.5), size: size)
+            let pRight = screenToPage(CGPoint(x: size.width, y: size.height * 0.5), size: size)
+            if let gMid = map.transform.pageToGeo(x: pMid.x, y: pMid.y),
+               let gL = map.transform.pageToGeo(x: pLeft.x, y: pLeft.y),
+               let gR = map.transform.pageToGeo(x: pRight.x, y: pRight.y),
+               let tlGeo = map.transform.pageToGeo(x: screenToPage(.zero, size: size).x, y: screenToPage(.zero, size: size).y),
+               let brGeo = map.transform.pageToGeo(x: screenToPage(CGPoint(x: size.width, y: size.height), size: size).x, y: screenToPage(CGPoint(x: size.width, y: size.height), size: size).y) {
+                let mpp = max(0.15, GeoMath.distanceMeters(gL, gR) / Double(size.width))
+                let cosLat = max(0.1, cos(gMid.latitude * .pi / 180.0))
+                let estZ = min(max(Int(log2(156543.03392 * cosLat / mpp)), 5), 18)
+                let maxIdx = (1 << estZ) - 1
+                let (wx1, wy1) = ProjectionMath.latLonToWorldPixel(lat: max(tlGeo.latitude, brGeo.latitude), lon: min(tlGeo.longitude, brGeo.longitude), zoom: Double(estZ))
+                let (wx2, wy2) = ProjectionMath.latLonToWorldPixel(lat: min(tlGeo.latitude, brGeo.latitude), lon: max(tlGeo.longitude, brGeo.longitude), zoom: Double(estZ))
+                let txMin = min(max(Int(floor(wx1 / 256.0)), 0), maxIdx)
+                let txMax = min(max(Int(floor(wx2 / 256.0)), txMin), min(txMin + 8, maxIdx))
+                let tyMin = min(max(Int(floor(wy1 / 256.0)), 0), maxIdx)
+                let tyMax = min(max(Int(floor(wy2 / 256.0)), tyMin), min(tyMin + 8, maxIdx))
+
+                for ty in tyMin...tyMax {
+                    for tx in txMin...txMax {
+                        let nw = ProjectionMath.worldPixelToLatLon(worldX: Double(tx) * 256.0, worldY: Double(ty) * 256.0, zoom: Double(estZ))
+                        let se = ProjectionMath.worldPixelToLatLon(worldX: Double(tx + 1) * 256.0, worldY: Double(ty + 1) * 256.0, zoom: Double(estZ))
+                        if let sNw = geoToScreen(nw, size: size), let sSe = geoToScreen(se, size: size) {
+                            let rect = CGRect(
+                                x: min(sNw.x, sSe.x),
+                                y: min(sNw.y, sSe.y),
+                                width: max(1, abs(sSe.x - sNw.x) + 0.8),
+                                height: max(1, abs(sSe.y - sNw.y) + 0.8)
+                            )
+                            if let img = bingTileManager.tile(style: .esriSatellite, z: estZ, x: tx, y: ty) {
+                                context.draw(Image(uiImage: img), in: rect)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let img = baseImage, rasterOpacity > 0.01 {
             context.drawLayer { layerCtx in
                 layerCtx.opacity = rasterOpacity
                 layerCtx.draw(Image(uiImage: img), in: pageDrawRect)
@@ -690,23 +737,37 @@ struct InteractiveGeoPdfCanvasView: View {
         context.stroke(ring, with: .color(col), lineWidth: 2)
     }
 
-    // MARK: - Gestures
+    // MARK: - Gestures (Strict Pinch/Drag Mutex + Bounds Clamping — Zero Blank-Black Zoom Jumps!)
+
+    private func clampOffset(_ raw: CGSize, forScale targetScale: CGFloat, in size: CGSize) -> CGSize {
+        guard raw.width.isFinite, raw.height.isFinite, targetScale.isFinite, size.width > 10, size.height > 10 else {
+            return .zero
+        }
+        let rect = baseFittedRect(in: size)
+        let maxX = max(size.width * 0.28, rect.width * targetScale * 0.56 + size.width * 0.12)
+        let maxY = max(size.height * 0.28, rect.height * targetScale * 0.56 + size.height * 0.12)
+        return CGSize(
+            width: min(max(raw.width, -maxX), maxX),
+            height: min(max(raw.height, -maxY), maxY)
+        )
+    }
 
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { value in
-                guard draggingPlacemark == nil else { return }
+                guard !isTouchLocked, draggingPlacemark == nil, !isPinching, pinchStartScale == nil else { return }
                 if dragStartOffset == nil { dragStartOffset = offset }
                 let base = dragStartOffset ?? .zero
-                offset = CGSize(
+                let raw = CGSize(
                     width: base.width + value.translation.width,
                     height: base.height + value.translation.height
                 )
+                offset = clampOffset(raw, forScale: scale, in: canvasSize)
                 emitCrosshair(size: canvasSize)
             }
             .onEnded { _ in
-                guard draggingPlacemark == nil else { return }
                 dragStartOffset = nil
+                guard !isTouchLocked, draggingPlacemark == nil, !isPinching else { return }
                 scheduleHighResTileRender()
             }
     }
@@ -714,22 +775,34 @@ struct InteractiveGeoPdfCanvasView: View {
     private var magnificationGesture: some Gesture {
         MagnificationGesture()
             .onChanged { mag in
+                guard !isTouchLocked, mag.isFinite, mag > 0.05 else { return }
                 if pinchStartScale == nil {
+                    isPinching = true
+                    dragStartOffset = nil // Prevent simultaneous 1-finger drag from clobbering offset on pinch end!
                     pinchStartScale = scale
                     pinchStartOffset = offset
                 }
                 let startS = pinchStartScale ?? 1.0
                 let startO = pinchStartOffset ?? .zero
-                let newS = min(max(startS * mag, minScale), maxScale)
+                let safeMag = min(max(mag, 0.25), 4.0)
+                let newS = min(max(startS * safeMag, minScale), maxScale)
                 let ratio = newS / max(startS, 0.001)
                 scale = newS
-                offset = CGSize(width: startO.width * ratio, height: startO.height * ratio)
+                offset = clampOffset(
+                    CGSize(width: startO.width * ratio, height: startO.height * ratio),
+                    forScale: newS,
+                    in: canvasSize
+                )
                 emitCrosshair(size: canvasSize)
                 onZoomChanged?(Double(scale))
             }
             .onEnded { _ in
                 pinchStartScale = nil
                 pinchStartOffset = nil
+                dragStartOffset = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    isPinching = false
+                }
                 scheduleHighResTileRender()
             }
     }
@@ -737,6 +810,7 @@ struct InteractiveGeoPdfCanvasView: View {
     private var doubleTapGesture: some Gesture {
         SpatialTapGesture(count: 2)
             .onEnded { value in
+                guard !isTouchLocked else { return }
                 if toolMode.isDigitizing { return }
                 let nextScale = min(scale * 2.0, maxScale)
                 zoomAround(point: value.location, toScale: nextScale)
@@ -746,6 +820,7 @@ struct InteractiveGeoPdfCanvasView: View {
     private var singleTapGesture: some Gesture {
         SpatialTapGesture(count: 1)
             .onEnded { value in
+                guard !isTouchLocked else { return }
                 handleTap(at: value.location)
             }
     }
@@ -754,7 +829,7 @@ struct InteractiveGeoPdfCanvasView: View {
         LongPressGesture(minimumDuration: 0.45)
             .sequenced(before: DragGesture(minimumDistance: 0))
             .onChanged { value in
-                guard toolMode == .normal else { return }
+                guard !isTouchLocked, !isPinching, toolMode == .normal else { return }
                 if case .second(true, let drag?) = value {
                     if draggingPlacemark == nil {
                         if let hit = hitTestPlacemark(at: drag.startLocation) {
@@ -904,9 +979,13 @@ struct InteractiveGeoPdfCanvasView: View {
         let dy = point.y - cy
         withAnimation(.easeOut(duration: 0.2)) {
             scale = clamped
-            offset = CGSize(
-                width: dx - (dx - offset.width) * ratio,
-                height: dy - (dy - offset.height) * ratio
+            offset = clampOffset(
+                CGSize(
+                    width: dx - (dx - offset.width) * ratio,
+                    height: dy - (dy - offset.height) * ratio
+                ),
+                forScale: clamped,
+                in: canvasSize
             )
         }
         onZoomChanged?(Double(clamped))
@@ -942,7 +1021,11 @@ struct InteractiveGeoPdfCanvasView: View {
         let cy = canvasSize.height / 2.0
         withAnimation(.easeInOut(duration: 0.3)) {
             scale = newScale
-            offset = CGSize(width: -(bx - cx) * newScale, height: -(by - cy) * newScale)
+            offset = clampOffset(
+                CGSize(width: -(bx - cx) * newScale, height: -(by - cy) * newScale),
+                forScale: newScale,
+                in: canvasSize
+            )
         }
         onZoomChanged?(Double(newScale))
         emitCrosshair(size: canvasSize)

@@ -152,6 +152,67 @@ enum PhotoWatermarkService {
                 (line as NSString).draw(at: CGPoint(x: boxRect.minX + pad * 1.0, y: y), withAttributes: attrs)
                 y += lineH
             }
+
+            // 3. Visual Compass Rose & Directional Arrow Stamp on bottom-right of watermark box
+            if let az = info.azimuthDeg {
+                let compassR = max(unit * 1.35, min(boxRect.height * 0.40, unit * 2.25))
+                let ccx = boxRect.maxX - pad - compassR
+                let ccy = boxRect.midY
+                let dialRect = CGRect(x: ccx - compassR, y: ccy - compassR, width: compassR * 2, height: compassR * 2)
+
+                UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.85).setFill()
+                UIBezierPath(ovalIn: dialRect).fill()
+                let ring = UIBezierPath(ovalIn: dialRect)
+                UIColor(red: 52 / 255, green: 211 / 255, blue: 153 / 255, alpha: 0.90).setStroke()
+                ring.lineWidth = max(1.8, unit * 0.10)
+                ring.stroke()
+
+                // "N" cardinal label
+                let nAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.boldSystemFont(ofSize: compassR * 0.36),
+                    .foregroundColor: UIColor(red: 248 / 255, green: 113 / 255, blue: 113 / 255, alpha: 1.0)
+                ]
+                let nStr = "N" as NSString
+                let nSz = nStr.size(withAttributes: nAttrs)
+                nStr.draw(at: CGPoint(x: ccx - nSz.width * 0.5, y: ccy - compassR * 0.92), withAttributes: nAttrs)
+
+                // Rotated compass needle matching camera heading
+                cg.saveGState()
+                cg.translateBy(x: ccx, y: ccy)
+                cg.rotate(by: CGFloat(az * .pi / 180.0))
+
+                let redTip = UIBezierPath()
+                redTip.move(to: CGPoint(x: 0, y: -compassR * 0.68))
+                redTip.addLine(to: CGPoint(x: -compassR * 0.22, y: 0))
+                redTip.addLine(to: CGPoint(x: compassR * 0.22, y: 0))
+                redTip.close()
+                UIColor(red: 239 / 255, green: 68 / 255, blue: 68 / 255, alpha: 1.0).setFill()
+                redTip.fill()
+
+                let whiteTail = UIBezierPath()
+                whiteTail.move(to: CGPoint(x: 0, y: compassR * 0.64))
+                whiteTail.addLine(to: CGPoint(x: -compassR * 0.18, y: 0))
+                whiteTail.addLine(to: CGPoint(x: compassR * 0.18, y: 0))
+                whiteTail.close()
+                UIColor(red: 226 / 255, green: 232 / 255, blue: 240 / 255, alpha: 1.0).setFill()
+                whiteTail.fill()
+                cg.restoreGState()
+
+                // Center pivot
+                UIColor.white.setFill()
+                let pr = compassR * 0.11
+                UIBezierPath(ovalIn: CGRect(x: ccx - pr, y: ccy - pr, width: pr * 2, height: pr * 2)).fill()
+
+                // Numeric azimuth below dial
+                let normAz = ((az.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360)
+                let degStr = String(format: "%.0f°", normAz) as NSString
+                let degAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedSystemFont(ofSize: compassR * 0.30, weight: .bold),
+                    .foregroundColor: UIColor(red: 167 / 255, green: 243 / 255, blue: 208 / 255, alpha: 1.0)
+                ]
+                let degSz = degStr.size(withAttributes: degAttrs)
+                degStr.draw(at: CGPoint(x: ccx - degSz.width * 0.5, y: ccy + compassR * 0.55), withAttributes: degAttrs)
+            }
         }
     }
 }

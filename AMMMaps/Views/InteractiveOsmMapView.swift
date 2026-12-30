@@ -24,6 +24,7 @@ struct InteractiveOsmMapView: View {
     var hazardZones: [HazardZone] = []
     var mouseSnappingEnabled: Bool = false
     var pencilFreehandEnabled: Bool = false
+    var isTouchLocked: Bool = false
 
     let onCrosshairChanged: (GeoPoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
@@ -46,6 +47,7 @@ struct InteractiveOsmMapView: View {
     @State private var zoom: Double = 5.5
     @State private var dragStartWorldCenter: (Double, Double)? = nil
     @State private var pinchStartZoom: Double? = nil
+    @State private var isPinching: Bool = false
     @State private var canvasSize: CGSize = .zero
     @State private var didInitialize = false
     @State private var draggingPlacemark: UserPlacemark? = nil
@@ -638,12 +640,12 @@ struct InteractiveOsmMapView: View {
         context.stroke(ring, with: .color(col), lineWidth: 2)
     }
 
-    // MARK: - Gestures
+    // MARK: - Gestures (Strict Pinch/Drag Mutex — Zero Coordinate Teleport on Zoom!)
 
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { value in
-                guard draggingPlacemark == nil else { return }
+                guard !isTouchLocked, draggingPlacemark == nil, !isPinching, pinchStartZoom == nil else { return }
                 if dragStartWorldCenter == nil {
                     dragStartWorldCenter = ProjectionMath.latLonToWorldPixel(lat: centerLat, lon: centerLon, zoom: zoom)
                 }
@@ -653,12 +655,13 @@ struct InteractiveOsmMapView: View {
                     worldY: start.1 - Double(value.translation.height),
                     zoom: zoom
                 )
-                centerLat = newGeo.latitude
-                centerLon = newGeo.longitude
-                onCrosshairChanged(newGeo)
+                if newGeo.latitude.isFinite && newGeo.longitude.isFinite {
+                    centerLat = min(max(newGeo.latitude, -85.0), 85.0)
+                    centerLon = min(max(newGeo.longitude, -180.0), 180.0)
+                    onCrosshairChanged(GeoPoint(latitude: centerLat, longitude: centerLon))
+                }
             }
             .onEnded { _ in
-                guard draggingPlacemark == nil else { return }
                 dragStartWorldCenter = nil
             }
     }
@@ -666,20 +669,31 @@ struct InteractiveOsmMapView: View {
     private var magnificationGesture: some Gesture {
         MagnificationGesture()
             .onChanged { mag in
-                if pinchStartZoom == nil { pinchStartZoom = zoom }
+                guard !isTouchLocked, mag.isFinite, mag > 0.05 else { return }
+                if pinchStartZoom == nil {
+                    isPinching = true
+                    dragStartWorldCenter = nil // Critical: never apply stale drag world pixel after zoom changes!
+                    pinchStartZoom = zoom
+                }
                 let baseZ = pinchStartZoom ?? zoom
-                let delta = log2(max(Double(mag), 0.1))
+                let safeMag = min(max(Double(mag), 0.25), 4.0)
+                let delta = log2(safeMag)
                 zoom = min(max(baseZ + delta, minZoom), Double(basemapStyle.maxZoom))
                 onZoomChanged?(zoom)
             }
             .onEnded { _ in
                 pinchStartZoom = nil
+                dragStartWorldCenter = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    isPinching = false
+                }
             }
     }
 
     private var doubleTapGesture: some Gesture {
         SpatialTapGesture(count: 2)
             .onEnded { value in
+                guard !isTouchLocked else { return }
                 if toolMode.isDigitizing { return }
                 let tapGeo = screenToGeo(value.location, size: canvasSize)
                 centerLat = tapGeo.latitude
@@ -693,6 +707,7 @@ struct InteractiveOsmMapView: View {
     private var singleTapGesture: some Gesture {
         SpatialTapGesture(count: 1)
             .onEnded { value in
+                guard !isTouchLocked else { return }
                 let tapGeo = screenToGeo(value.location, size: canvasSize)
                 if toolMode == .measureDistance {
                     onMeasureTapGeo(tapGeo)
@@ -758,7 +773,7 @@ struct InteractiveOsmMapView: View {
         LongPressGesture(minimumDuration: 0.45)
             .sequenced(before: DragGesture(minimumDistance: 0))
             .onChanged { value in
-                guard toolMode == .normal else { return }
+                guard !isTouchLocked, !isPinching, toolMode == .normal else { return }
                 if case .second(true, let drag?) = value {
                     if draggingPlacemark == nil {
                         let hiddenLayerIds = Set(kmlLayers.filter { !$0.isVisible }.map { $0.id })

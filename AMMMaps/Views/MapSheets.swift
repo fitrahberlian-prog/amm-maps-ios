@@ -841,22 +841,31 @@ struct LayersAndPointsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTab = 0
     @State private var searchQuery = ""
+    @State private var selectedGradeFilter: String? = nil
+    @State private var selectedMethodFilter: String? = nil
+    @State private var todayOnly = false
 
     private var filteredPlacemarks: [UserPlacemark] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return viewModel.placemarks }
-        return viewModel.placemarks.filter {
-            $0.title.lowercased().contains(q) ||
-            $0.description.lowercased().contains(q) ||
-            $0.oreGrade.lowercased().contains(q) ||
-            $0.assayValue.lowercased().contains(q) ||
-            $0.category.lowercased().contains(q)
+        let startOfTodayMs = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000.0)
+        return viewModel.placemarks.filter { pm in
+            let matchQ = q.isEmpty ||
+                pm.title.lowercased().contains(q) ||
+                pm.description.lowercased().contains(q) ||
+                pm.oreGrade.lowercased().contains(q) ||
+                pm.miningMethod.lowercased().contains(q) ||
+                pm.assayValue.lowercased().contains(q) ||
+                pm.category.lowercased().contains(q)
+            let matchG = selectedGradeFilter == nil || pm.oreGrade.caseInsensitiveCompare(selectedGradeFilter!) == .orderedSame
+            let matchM = selectedMethodFilter == nil || pm.miningMethod.caseInsensitiveCompare(selectedMethodFilter!) == .orderedSame
+            let matchT = !todayOnly || pm.createdAtMs >= startOfTodayMs
+            return matchQ && matchG && matchM && matchT
         }
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 Picker("", selection: $selectedTab) {
                     Text("Titik (\(viewModel.placemarks.count))").tag(0)
                     Text("Layer KML/DXF (\(viewModel.kmlLayers.count))").tag(1)
@@ -883,9 +892,63 @@ struct LayersAndPointsSheet: View {
                 .padding(.horizontal, 16)
 
                 if selectedTab == 0 {
+                    // Grade summary bar
+                    let s1 = viewModel.placemarks.filter { $0.oreGrade.caseInsensitiveCompare("SAP 1") == .orderedSame }.count
+                    let s2 = viewModel.placemarks.filter { $0.oreGrade.caseInsensitiveCompare("SAP 2") == .orderedSame }.count
+                    let s3 = viewModel.placemarks.filter { $0.oreGrade.caseInsensitiveCompare("SAP 3") == .orderedSame }.count
+                    let lg = viewModel.placemarks.filter { $0.oreGrade.lowercased().contains("low") }.count
+                    if s1 + s2 + s3 + lg > 0 {
+                        Text("Grade: SAP 1 (\(s1)) • SAP 2 (\(s2)) • SAP 3 (\(s3)) • Low Grade (\(lg))")
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(AMMTheme.accent(isDark: isDark))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                    }
+
+                    // Smart Filter Chips
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            filterChip("Semua", active: selectedGradeFilter == nil && selectedMethodFilter == nil && !todayOnly) {
+                                selectedGradeFilter = nil
+                                selectedMethodFilter = nil
+                                todayOnly = false
+                            }
+                            ForEach(["SAP 1", "SAP 2", "SAP 3", "Low Grade"], id: \.self) { g in
+                                filterChip(g, active: selectedGradeFilter == g) {
+                                    selectedGradeFilter = (selectedGradeFilter == g) ? nil : g
+                                }
+                            }
+                            ForEach(["Selective", "Non Selective"], id: \.self) { m in
+                                filterChip(m, active: selectedMethodFilter == m) {
+                                    selectedMethodFilter = (selectedMethodFilter == m) ? nil : m
+                                }
+                            }
+                            filterChip("Hari Ini", active: todayOnly) {
+                                todayOnly.toggle()
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
                     TextField("Cari nama titik, grade, assay...", text: $searchQuery)
                         .textFieldStyle(.roundedBorder)
                         .padding(.horizontal, 16)
+
+                    if filteredPlacemarks.count >= 2 {
+                        Button {
+                            let list = filteredPlacemarks
+                            dismiss()
+                            viewModel.startMultiPointStakeout(list)
+                        } label: {
+                            Label("Mulai Multi-Stakeout Berurutan (\(filteredPlacemarks.count) patok)", systemImage: "scope")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(hex: 0xEA580C))
+                        .padding(.horizontal, 16)
+                    }
 
                     if filteredPlacemarks.isEmpty {
                         Spacer()
@@ -904,9 +967,16 @@ struct LayersAndPointsSheet: View {
                                     HStack(spacing: 10) {
                                         AvenzaSymbolImageView(symbolId: pm.symbolId, size: 30)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(pm.title)
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundColor(AMMTheme.onSurface(isDark: isDark))
+                                            HStack(spacing: 5) {
+                                                Text(pm.title)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundColor(AMMTheme.onSurface(isDark: isDark))
+                                                if viewModel.completedStakeoutLabels.contains(pm.title) {
+                                                    Image(systemName: "checkmark.circle.fill")
+                                                        .font(.caption)
+                                                        .foregroundColor(Color(hex: 0x16A34A))
+                                                }
+                                            }
                                             let summary = pm.miningSummary()
                                             if !summary.isEmpty {
                                                 Text(summary)
@@ -945,7 +1015,7 @@ struct LayersAndPointsSheet: View {
                             Text("Belum ada layer KML, KMZ, atau DXF.")
                                 .font(.subheadline)
                                 .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
-                            Button("Impor KMZ / KML / DXF") {
+                            Button("Impor KMZ / KML / DXF / CSV") {
                                 onImportVector()
                             }
                             .buttonStyle(.borderedProminent)
@@ -999,6 +1069,19 @@ struct LayersAndPointsSheet: View {
                 }
             }
         }
+    }
+
+    private func filterChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.weight(.bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(active ? AMMTheme.fabPrimary(isDark: isDark) : AMMTheme.surfaceVariant(isDark: isDark))
+                .foregroundColor(active ? .white : AMMTheme.onSurface(isDark: isDark))
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
 

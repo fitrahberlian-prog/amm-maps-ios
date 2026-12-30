@@ -69,6 +69,11 @@ struct Mining3DViewerSheet: View {
     @State private var rlSliceMinRatio: Double = 0.0
     @State private var rlSliceMaxRatio: Double = 1.0
 
+    // v5.3.0 3D Distance & Slope Measurement (tap 2 points on 3D surface)
+    @State private var measure3DMode: Bool = false
+    @State private var measure3DResetNonce: Int = 0
+    @State private var measure3DResult: Mining3DMeasureResult? = nil
+
     @State private var showControlsPanel: Bool = true
 
     var body: some View {
@@ -87,14 +92,50 @@ struct Mining3DViewerSheet: View {
                     customLowColor: UIColor(customLowColor),
                     customHighColor: UIColor(customHighColor),
                     cameraPreset: cameraPreset,
-                    cameraPresetNonce: cameraPresetNonce
+                    cameraPresetNonce: cameraPresetNonce,
+                    measure3DMode: measure3DMode,
+                    measure3DResetNonce: measure3DResetNonce,
+                    onMeasureResult: { res in
+                        measure3DResult = res
+                    }
                 )
                 .ignoresSafeArea(edges: .bottom)
 
                 // Top-left camera preset pills & interactive color legend
                 VStack {
                     HStack(alignment: .top) {
-                        cameraPresetBar
+                        VStack(alignment: .leading, spacing: 8) {
+                            cameraPresetBar
+                            if measure3DMode {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "ruler.fill")
+                                        .foregroundColor(Color(hex: 0xFBBF24))
+                                    if let r = measure3DResult {
+                                        Text(String(format: "3D: %.2fm • Datar: %.2fm • ΔRL: %+.2fm • Slope: %.1f° (%.1f%%)",
+                                                    r.dist3D, r.distHoriz, r.deltaRL, r.slopeDeg, r.slopePct))
+                                            .font(.caption.monospaced().weight(.bold))
+                                            .foregroundColor(.white)
+                                    } else {
+                                        Text("Ketuk 2 titik pada model 3D untuk mengukur jarak & kemiringan")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundColor(.white)
+                                    }
+                                    if measure3DResult != nil {
+                                        Button {
+                                            measure3DResult = nil
+                                            measure3DResetNonce += 1
+                                        } label: {
+                                            Image(systemName: "trash.circle.fill")
+                                                .foregroundColor(Color(hex: 0xFCA5A5))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .ammLiquidGlass(cornerRadius: 12, isDark: true, tint: Color.black)
+                            }
+                        }
                         Spacer()
                         colorRampLegendCard
                     }
@@ -119,6 +160,17 @@ struct Mining3DViewerSheet: View {
                         .lineLimit(1)
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button {
+                        measure3DMode.toggle()
+                        if !measure3DMode {
+                            measure3DResult = nil
+                            measure3DResetNonce += 1
+                        }
+                    } label: {
+                        Label(measure3DMode ? "Selesai Ukur" : "Ukur 3D", systemImage: "ruler")
+                    }
+                    .tint(measure3DMode ? .orange : .primary)
+
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { showControlsPanel.toggle() }
                     } label: {
@@ -370,6 +422,14 @@ struct Mining3DViewerSheet: View {
 
 // MARK: - SceneKit UIViewRepresentable Bridge (Metal GPU Accelerated)
 
+struct Mining3DMeasureResult: Equatable {
+    let dist3D: Double
+    let distHoriz: Double
+    let deltaRL: Double
+    let slopeDeg: Double
+    let slopePct: Double
+}
+
 private struct Mining3DSceneContainer: UIViewRepresentable {
     let model: Mining3DModel
     let isDark: Bool
@@ -384,12 +444,90 @@ private struct Mining3DSceneContainer: UIViewRepresentable {
     let customHighColor: UIColor
     let cameraPreset: Mining3DCameraPreset
     let cameraPresetNonce: Int
+    var measure3DMode: Bool = false
+    var measure3DResetNonce: Int = 0
+    var onMeasureResult: ((Mining3DMeasureResult?) -> Void)? = nil
 
-    final class Coordinator {
+    final class Coordinator: NSObject {
         var lastSignature: String = ""
         var lastPresetNonce: Int = -1
+        var lastMeasureResetNonce: Int = -1
         var contentNode: SCNNode = SCNNode()
         var cameraNode: SCNNode = SCNNode()
+        var measureOverlayNode: SCNNode = SCNNode()
+        var measure3DMode: Bool = false
+        var pickedPoints: [SCNVector3] = []
+        var activeScaleXY: Double = 1.0
+        var activeScaleZ: Double = 1.0
+        var onMeasureResult: ((Mining3DMeasureResult?) -> Void)? = nil
+
+        @objc func handleTap(_ gr: UITapGestureRecognizer) {
+            guard measure3DMode, let view = gr.view as? SCNView else { return }
+            let loc = gr.location(in: view)
+            let hits = view.hitTest(loc, options: [.searchMode: SCNHitTestSearchMode.closest.rawValue])
+            guard let hit = hits.first(where: { $0.node !== measureOverlayNode && !($0.node.name ?? "").hasPrefix("measure3D_") }) else {
+                return
+            }
+            if pickedPoints.count >= 2 {
+                pickedPoints.removeAll()
+                measureOverlayNode.childNodes.forEach { $0.removeFromParentNode() }
+            }
+            pickedPoints.append(hit.worldCoordinates)
+            drawMeasureNodes()
+
+            if pickedPoints.count == 2 {
+                let p1 = pickedPoints[0]
+                let p2 = pickedPoints[1]
+                let dx = Double(p2.x - p1.x) / max(activeScaleXY, 1e-6)
+                let dz = Double(p2.z - p1.z) / max(activeScaleXY, 1e-6)
+                let dHoriz = hypot(dx, dz)
+                let dRL = Double(p2.y - p1.y) / max(activeScaleZ, 1e-6)
+                let d3D = hypot(dHoriz, dRL)
+                let slopeDeg = atan2(abs(dRL), max(dHoriz, 1e-6)) * 180.0 / .pi
+                let slopePct = (abs(dRL) / max(dHoriz, 1e-6)) * 100.0
+                onMeasureResult?(Mining3DMeasureResult(dist3D: d3D, distHoriz: dHoriz, deltaRL: dRL, slopeDeg: slopeDeg, slopePct: slopePct))
+            } else {
+                onMeasureResult?(nil)
+            }
+        }
+
+        func clearMeasurement() {
+            pickedPoints.removeAll()
+            measureOverlayNode.childNodes.forEach { $0.removeFromParentNode() }
+        }
+
+        private func drawMeasureNodes() {
+            measureOverlayNode.childNodes.forEach { $0.removeFromParentNode() }
+            for pt in pickedPoints {
+                let sphere = SCNSphere(radius: 0.16)
+                let m = SCNMaterial()
+                m.diffuse.contents = UIColor(red: 0.98, green: 0.75, blue: 0.14, alpha: 1.0)
+                m.emission.contents = UIColor(red: 0.98, green: 0.75, blue: 0.14, alpha: 0.85)
+                sphere.materials = [m]
+                let n = SCNNode(geometry: sphere)
+                n.name = "measure3D_pt"
+                n.position = pt
+                measureOverlayNode.addChildNode(n)
+            }
+            if pickedPoints.count == 2 {
+                let a = SIMD3<Float>(pickedPoints[0].x, pickedPoints[0].y, pickedPoints[0].z)
+                let b = SIMD3<Float>(pickedPoints[1].x, pickedPoints[1].y, pickedPoints[1].z)
+                let diff = b - a
+                let len = simd_length(diff)
+                if len > 0.01 {
+                    let cyl = SCNCylinder(radius: 0.06, height: CGFloat(len))
+                    let cm = SCNMaterial()
+                    cm.diffuse.contents = UIColor(red: 0.16, green: 0.92, blue: 0.56, alpha: 1.0)
+                    cm.emission.contents = UIColor(red: 0.16, green: 0.92, blue: 0.56, alpha: 0.75)
+                    cyl.materials = [cm]
+                    let lineNode = SCNNode(geometry: cyl)
+                    lineNode.name = "measure3D_line"
+                    lineNode.position = SCNVector3((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5)
+                    lineNode.simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: simd_normalize(diff))
+                    measureOverlayNode.addChildNode(lineNode)
+                }
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -437,7 +575,14 @@ private struct Mining3DSceneContainer: UIViewRepresentable {
         // Subtle reference grid floor (10x10 normalized units)
         scene.rootNode.addChildNode(buildReferenceGridNode(isDark: isDark))
         scene.rootNode.addChildNode(context.coordinator.contentNode)
+        scene.rootNode.addChildNode(context.coordinator.measureOverlayNode)
 
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        view.addGestureRecognizer(tap)
+
+        context.coordinator.measure3DMode = measure3DMode
+        context.coordinator.onMeasureResult = onMeasureResult
+        updateCoordinatorScale(context.coordinator)
         rebuildGeometry(in: context.coordinator)
         applyCameraPreset(cameraPreset, to: view, coordinator: context.coordinator, animated: false)
         return view
@@ -445,6 +590,14 @@ private struct Mining3DSceneContainer: UIViewRepresentable {
 
     func updateUIView(_ uiView: SCNView, context: Context) {
         uiView.backgroundColor = isDark ? UIColor(red: 0.06, green: 0.09, blue: 0.14, alpha: 1) : UIColor(red: 0.92, green: 0.95, blue: 0.98, alpha: 1)
+        context.coordinator.measure3DMode = measure3DMode
+        context.coordinator.onMeasureResult = onMeasureResult
+        updateCoordinatorScale(context.coordinator)
+
+        if context.coordinator.lastMeasureResetNonce != measure3DResetNonce {
+            context.coordinator.lastMeasureResetNonce = measure3DResetNonce
+            context.coordinator.clearMeasurement()
+        }
 
         let lowSig = colorComponentsSignature(customLowColor)
         let highSig = colorComponentsSignature(customHighColor)
@@ -456,6 +609,19 @@ private struct Mining3DSceneContainer: UIViewRepresentable {
         if context.coordinator.lastPresetNonce != cameraPresetNonce {
             context.coordinator.lastPresetNonce = cameraPresetNonce
             applyCameraPreset(cameraPreset, to: uiView, coordinator: context.coordinator, animated: true)
+        }
+    }
+
+    private func updateCoordinatorScale(_ coordinator: Coordinator) {
+        switch model {
+        case .mesh(_, _, let mesh):
+            let spanXY = max(mesh.maxBound.x - mesh.minBound.x, mesh.maxBound.y - mesh.minBound.y, 1.0)
+            coordinator.activeScaleXY = 10.0 / spanXY
+            coordinator.activeScaleZ = coordinator.activeScaleXY * verticalExaggeration
+        case .blockModel(_, _, let bm):
+            let spanXY = max(bm.maxBound.x - bm.minBound.x, bm.maxBound.y - bm.minBound.y, 1.0)
+            coordinator.activeScaleXY = 10.0 / spanXY
+            coordinator.activeScaleZ = coordinator.activeScaleXY * verticalExaggeration
         }
     }
 

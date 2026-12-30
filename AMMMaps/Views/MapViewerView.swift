@@ -62,6 +62,7 @@ struct MapViewerView: View {
                     digitizeDraftVertices: viewModel.digitizeDraftVertices,
                     showLabels: viewModel.showMapLabels,
                     hazardZones: viewModel.hazardZones,
+                    isTouchLocked: viewModel.isTouchLocked,
                     onCrosshairChanged: { geo in
                         viewModel.crosshairGeo = geo
                         viewModel.scheduleHandoffBroadcast()
@@ -115,6 +116,8 @@ struct MapViewerView: View {
                     rasterOpacity: viewModel.rasterOpacity,
                     showLabels: viewModel.showMapLabels,
                     hazardZones: viewModel.hazardZones,
+                    showBingSatelliteUnderlay: viewModel.showBingSatelliteUnderlay,
+                    isTouchLocked: viewModel.isTouchLocked,
                     onCrosshairChanged: { geo, pp in
                         viewModel.crosshairGeo = geo
                         latestCrosshairPagePoint = pp
@@ -514,16 +517,19 @@ struct MapViewerView: View {
             ExportOptionsSheet(
                 pointCount: viewModel.placemarks.count,
                 isDark: isDark,
-                onExport: { asKmz, destination in
+                onExport: { format, destination in
                     if destination == .whatsApp,
                        let waUrl = URL(string: "whatsapp://"),
                        !UIApplication.shared.canOpenURL(waUrl) {
                         viewModel.showToast("WhatsApp tidak terdeteksi — pilih aplikasi di menu berbagi")
                     }
-                    if asKmz {
-                        viewModel.exportKmz(destination: destination)
-                    } else {
+                    switch format {
+                    case "CSV":
+                        viewModel.exportPlacemarksCsv(destination: destination)
+                    case "KML":
                         viewModel.exportKml(destination: destination)
+                    default:
+                        viewModel.exportKmz(destination: destination)
                     }
                 }
             )
@@ -676,10 +682,55 @@ struct MapViewerView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(hex: isDark ? 0x060B13 : 0x0F172A, alpha: 0.90))
-            )
+            .ammLiquidGlass(cornerRadius: 12, isDark: true, tint: Color(hex: isDark ? 0x060B13 : 0x0F172A))
+
+            // Out-of-bounds GPS Notice Banner
+            if viewModel.outOfBoundsGpsBanner {
+                HStack(spacing: 8) {
+                    Image(systemName: "location.slash.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                    Text("Peta di luar lokasi GPS")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Button {
+                        viewModel.outOfBoundsGpsBanner = false
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.white.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .ammLiquidGlass(cornerRadius: 12, isDark: true, tint: Color(hex: 0xD97706))
+            }
+
+            // Rain / Glove Touch Lock Banner
+            if viewModel.isTouchLocked {
+                HStack(spacing: 8) {
+                    Image(systemName: "drop.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(Color(hex: 0x38BDF8))
+                    Text("Layar Terkunci (Mode Hujan)")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Button("Buka Kunci") {
+                        viewModel.toggleTouchLock()
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color(hex: 0x0284C7))
+                    .clipShape(Capsule())
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .ammLiquidGlass(cornerRadius: 12, isDark: true, tint: Color(hex: 0x0F172A))
+            }
 
             // Proactive Compass Calibration Notification Banner
             if viewModel.gpsState.isCompassAvailable && viewModel.gpsState.compassNeedsCalibration && !dismissedCompassAlert {
@@ -746,7 +797,23 @@ struct MapViewerView: View {
                     bg: isDark ? Color(hex: 0x1E293B) : .white,
                     action: { viewModel.cycleOsmBasemapStyle() }
                 )
+            } else if map.transform.isGeoreferenced {
+                mapFab(
+                    icon: "globe.asia.australia.fill",
+                    tint: viewModel.showBingSatelliteUnderlay ? .white : Color(hex: 0x0284C7),
+                    bg: viewModel.showBingSatelliteUnderlay ? Color(hex: 0x0284C7) : (isDark ? Color(hex: 0x1E293B) : .white),
+                    action: { viewModel.toggleBingSatelliteUnderlay() }
+                )
+                .accessibilityLabel("Overlay Satelit Bing")
             }
+
+            mapFab(
+                icon: viewModel.isTouchLocked ? "lock.fill" : "lock.open",
+                tint: viewModel.isTouchLocked ? .white : AMMTheme.onSurface(isDark: isDark),
+                bg: viewModel.isTouchLocked ? Color(hex: 0x0284C7) : (isDark ? Color(hex: 0x1E293B) : .white),
+                action: { viewModel.toggleTouchLock() }
+            )
+            .accessibilityLabel("Kunci Layar Mode Hujan")
 
             mapFab(
                 icon: viewModel.gpsState.hasFix ? "location.fill" : "location",
@@ -812,10 +879,57 @@ struct MapViewerView: View {
         }
     }
 
-    // MARK: - Bottom Overlay (Stakeout HUD + Tool Mode Panel + Liquid Glass 5-Action Pill Bar)
+    // MARK: - Bottom Overlay (Opacity Slider + Multi-Stakeout + Stakeout HUD + Tool Mode Panel + Liquid Glass 5-Action Pill Bar)
 
     private var bottomOverlay: some View {
         VStack(spacing: 8) {
+            // PDF / GeoTIFF Opacity Slider when Bing Satellite Underlay is active
+            if !map.isOsmMap && viewModel.showBingSatelliteUnderlay {
+                HStack(spacing: 10) {
+                    Image(systemName: "square.stack.3d.down.right.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(Color(hex: 0x38BDF8))
+                    Text("Transparansi Peta")
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(.white)
+                    Slider(value: $viewModel.rasterOpacity, in: 0.0...1.0)
+                        .tint(Color(hex: 0x38BDF8))
+                    Text("\(Int((viewModel.rasterOpacity * 100).rounded()))%")
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundColor(.white)
+                        .frame(width: 34, alignment: .trailing)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .ammLiquidGlass(cornerRadius: 14, isDark: true, tint: Color(hex: 0x0F172A))
+            }
+
+            // Multi-Point Sequential Stakeout Queue Bar
+            if viewModel.stakeoutQueue.count > 1, let target = viewModel.stakeoutTarget {
+                HStack(spacing: 8) {
+                    Image(systemName: "list.number")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(Color(hex: 0xFDE68A))
+                    Text("Patok \(viewModel.stakeoutQueueIndex + 1)/\(viewModel.stakeoutQueue.count) • \(target.label)")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Patok Berikutnya ✓") {
+                        viewModel.advanceStakeoutQueue(markCurrentDone: true)
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color(hex: 0x059669))
+                    .clipShape(Capsule())
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .ammLiquidGlass(cornerRadius: 14, isDark: true, tint: Color(hex: 0x0F172A))
+            }
+
             if let target = viewModel.stakeoutTarget {
                 StakeoutHudCard(
                     target: target,
@@ -945,9 +1059,15 @@ struct MapViewerView: View {
                     Text("Ukur Jarak: \(GeoMath.formatDistance(viewModel.totalMeasureDistanceMeters))")
                         .font(.caption.weight(.bold))
                         .foregroundColor(.white)
-                    Text("\(viewModel.measurePoints.count) titik • Geser crosshair atau ketuk peta")
-                        .font(.caption2)
-                        .foregroundColor(.white.opacity(0.8))
+                    if let elevSlope = viewModel.measureElevationAndSlope {
+                        Text(String(format: "ΔRL %+.1f m • Slope %.1f%% (%.1f°)", elevSlope.deltaRL, elevSlope.slopePct, elevSlope.slopeDeg))
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundColor(Color(hex: 0x7DD3FC))
+                    } else {
+                        Text("\(viewModel.measurePoints.count) titik • Geser crosshair atau ketuk peta")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.8))
+                    }
                 }
                 Spacer()
                 if let cg = viewModel.crosshairGeo {
@@ -1047,33 +1167,31 @@ struct MapViewerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AMMTheme.headerBackground(isDark: isDark).opacity(0.95))
-        )
+        .ammLiquidGlass(cornerRadius: 14, isDark: true, tint: AMMTheme.headerBackground(isDark: isDark))
     }
 }
 
-// MARK: - 4-Destination Export Sheet (Files, AirDrop, WhatsApp, Other Platforms)
+// MARK: - 4-Destination Export Sheet (Files, AirDrop, WhatsApp, Other Platforms) — KMZ / KML / CSV (Excel)
 
 private struct ExportOptionsSheet: View {
     let pointCount: Int
     let isDark: Bool
-    let onExport: (Bool, ExportDestination) -> Void
+    let onExport: (String, ExportDestination) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var exportAsKmz = true
+    @State private var selectedFormat: String = "KMZ"
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text("\(pointCount) titik aktif siap diekspor beserta atribut lapangan dan simbol Avenza.")
+                Text("\(pointCount) titik aktif siap diekspor beserta atribut lapangan.")
                     .font(.footnote)
                     .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
 
-                Picker("Format", selection: $exportAsKmz) {
-                    Text("KMZ (Foto + Avenza)").tag(true)
-                    Text("KML (Vektor)").tag(false)
+                Picker("Format", selection: $selectedFormat) {
+                    Text("KMZ").tag("KMZ")
+                    Text("KML").tag("KML")
+                    Text("CSV (Excel)").tag("CSV")
                 }
                 .pickerStyle(.segmented)
 
@@ -1086,7 +1204,7 @@ private struct ExportOptionsSheet: View {
                     ) {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            onExport(exportAsKmz, .saveToDevice)
+                            onExport(selectedFormat, .saveToDevice)
                         }
                     }
 
@@ -1098,7 +1216,7 @@ private struct ExportOptionsSheet: View {
                     ) {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            onExport(exportAsKmz, .airDrop)
+                            onExport(selectedFormat, .airDrop)
                         }
                     }
 
@@ -1110,19 +1228,19 @@ private struct ExportOptionsSheet: View {
                     ) {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            onExport(exportAsKmz, .whatsApp)
+                            onExport(selectedFormat, .whatsApp)
                         }
                     }
 
                     exportActionRow(
                         icon: "square.and.arrow.up",
                         title: "Bagikan ke Platform Lainnya",
-                        subtitle: "Avenza Maps, Telegram, Email, Google Drive, dll.",
+                        subtitle: "Avenza Maps, Excel, Telegram, Email, Google Drive, dll.",
                         highlight: false
                     ) {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            onExport(exportAsKmz, .otherPlatforms)
+                            onExport(selectedFormat, .otherPlatforms)
                         }
                     }
                 }
@@ -1218,7 +1336,7 @@ private struct MapMoreOptionsSheet: View {
                     }
                     if AMMDeviceCapabilities.supportsLidar {
                         Button(action: onLidar) {
-                            Label("LiDAR Slope & Volume", systemImage: "cube.transparent")
+                            Label("3D Scanner LiDAR (Volume)", systemImage: "cube.transparent")
                         }
                     }
                     Button(action: onUnsafeRadius) {
