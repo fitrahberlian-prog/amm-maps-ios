@@ -1,4 +1,4 @@
-name: Build AMM Maps iOS (.ipa)
+name: Build AMM Maps iOS + watchOS (.ipa)
 
 on:
   workflow_dispatch:
@@ -20,13 +20,12 @@ jobs:
         run: |
           xcodebuild -version
 
-      - name: Build AMM Maps Universal (iPhone + iPad) Release Unsigned
+      - name: Build AMM Maps Universal (iPhone + iPad + Apple Watch) Release Unsigned
         run: |
           xcodebuild \
             -project AMMMaps.xcodeproj \
             -scheme AMMMaps \
             -configuration Release \
-            -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
@@ -38,11 +37,12 @@ jobs:
         run: |
           mkdir -p build/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/AMMMaps.app build/Payload/
+          ls -la build/Payload/AMMMaps.app/Watch/
           cd build
-          zip -r AMM-Maps-iOS-iPad-v6.1.0-unsigned.ipa Payload
+          zip -r AMM-Maps-iOS-iPad-Watch-v6.2.0-unsigned.ipa Payload
 
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AMM-Maps-iOS-iPad-v6.1.0-ipa-${{ matrix.os }}
-          path: build/AMM-Maps-iOS-iPad-v6.1.0-unsigned.ipa
+          name: AMM-Maps-iOS-iPad-Watch-v6.2.0-ipa-${{ matrix.os }}
+          path: build/AMM-Maps-iOS-iPad-Watch-v6.2.0-unsigned.ipa

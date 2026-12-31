@@ -150,6 +150,32 @@ final class MapViewModel: ObservableObject {
 
         refreshMaps()
         startUnsafeRadiusRepeatingLoop()
+        setupWatchConnectivitySync()
+    }
+
+    private func setupWatchConnectivitySync() {
+        WatchConnectivitySyncService.shared.attach(viewModel: self)
+
+        Publishers.MergeMany(
+            $activeMap.map { _ in () }.eraseToAnyPublisher(),
+            $placemarks.map { _ in () }.eraseToAnyPublisher(),
+            $stakeoutTarget.map { _ in () }.eraseToAnyPublisher(),
+            $selectedUtmZone.map { _ in () }.eraseToAnyPublisher()
+        )
+        .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
+        .sink { [weak self] _ in
+            guard let self else { return }
+            WatchConnectivitySyncService.shared.pushMapState(from: self, includeMapImage: false)
+        }
+        .store(in: &cancellables)
+
+        $geofenceAlert
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { alert in
+                WatchConnectivitySyncService.shared.pushGeofenceAlert(alert)
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: - Computed Helpers

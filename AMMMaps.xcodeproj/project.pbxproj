@@ -77,6 +77,17 @@
 		A60000060000000000000006 /* IPadV6GeoAndProjectSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000060000000000000006 /* IPadV6GeoAndProjectSheets.swift */; };
 		A61000010000000000000001 /* AMMAiCopilotEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61000010000000000000001 /* AMMAiCopilotEngine.swift */; };
 		A61000020000000000000002 /* IPadAiCopilotSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B61000020000000000000002 /* IPadAiCopilotSheet.swift */; };
+		62B000010000000000000001 /* WatchSyncModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000010000000000000001 /* WatchSyncModels.swift */; };
+		62B000020000000000000002 /* WatchConnectivitySyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000020000000000000002 /* WatchConnectivitySyncService.swift */; };
+		62B000030000000000000003 /* WatchSyncModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000010000000000000001 /* WatchSyncModels.swift */; };
+		62B000040000000000000004 /* AMMMapsWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000030000000000000003 /* AMMMapsWatchApp.swift */; };
+		62B000050000000000000005 /* WatchGeoAndSensors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000040000000000000004 /* WatchGeoAndSensors.swift */; };
+		62B000060000000000000006 /* WatchSyncManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000050000000000000005 /* WatchSyncManager.swift */; };
+		62B000070000000000000007 /* WatchViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000060000000000000006 /* WatchViewModel.swift */; };
+		62B000080000000000000008 /* WatchScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000070000000000000007 /* WatchScreens.swift */; };
+		62B000090000000000000009 /* WatchMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F000080000000000000008 /* WatchMapView.swift */; };
+		62B000100000000000000010 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 62F000100000000000000010 /* Assets.xcassets */; };
+		62B000110000000000000011 /* AMMMapsWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 62F000110000000000000011 /* AMMMapsWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -86,6 +97,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 53A000010000000000000001;
 			remoteInfo = AMMMapsLiveActivity;
+		};
+		62D000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C57A35386DA3C63A84D80162 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 62A000010000000000000001;
+			remoteInfo = AMMMapsWatch;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -99,6 +117,17 @@
 				53B000050000000000000005 /* AMMMapsLiveActivity.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		62E000040000000000000004 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				62B000110000000000000011 /* AMMMapsWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -176,6 +205,17 @@
 		B60000060000000000000006 /* IPadV6GeoAndProjectSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadV6GeoAndProjectSheets.swift; sourceTree = "<group>"; };
 		B61000010000000000000001 /* AMMAiCopilotEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMMAiCopilotEngine.swift; sourceTree = "<group>"; };
 		B61000020000000000000002 /* IPadAiCopilotSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadAiCopilotSheet.swift; sourceTree = "<group>"; };
+		62F000010000000000000001 /* WatchSyncModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSyncModels.swift; sourceTree = "<group>"; };
+		62F000020000000000000002 /* WatchConnectivitySyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchConnectivitySyncService.swift; sourceTree = "<group>"; };
+		62F000030000000000000003 /* AMMMapsWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AMMMapsWatchApp.swift; sourceTree = "<group>"; };
+		62F000040000000000000004 /* WatchGeoAndSensors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchGeoAndSensors.swift; sourceTree = "<group>"; };
+		62F000050000000000000005 /* WatchSyncManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSyncManager.swift; sourceTree = "<group>"; };
+		62F000060000000000000006 /* WatchViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchViewModel.swift; sourceTree = "<group>"; };
+		62F000070000000000000007 /* WatchScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchScreens.swift; sourceTree = "<group>"; };
+		62F000080000000000000008 /* WatchMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMapView.swift; sourceTree = "<group>"; };
+		62F000090000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		62F000100000000000000010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		62F000110000000000000011 /* AMMMapsWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AMMMapsWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -193,6 +233,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		62E000020000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -201,6 +248,7 @@
 			children = (
 				4C87EB1D0BFF83D47A3AF34A /* AMMMaps */,
 				53G000010000000000000001 /* AMMMapsLiveActivity */,
+				627000010000000000000001 /* AMMMapsWatch */,
 				5151B46607EBC8890D8DFCC2 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -242,6 +290,7 @@
 			children = (
 				4ACD722F9EE2D0500FE8B77E /* AMMMaps.app */,
 				53F000050000000000000005 /* AMMMapsLiveActivity.appex */,
+				62F000110000000000000011 /* AMMMapsWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -264,6 +313,7 @@
 				BE755BCB3055CD68356E7D37 /* QgisDigitizeModels.swift */,
 				41B100010000000000000001 /* Mining3DModels.swift */,
 				53F000010000000000000001 /* AMMLiveActivityAttributes.swift */,
+				62F000010000000000000001 /* WatchSyncModels.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -311,6 +361,7 @@
 			isa = PBXGroup;
 			children = (
 				B61000010000000000000001 /* AMMAiCopilotEngine.swift */,
+				62F000020000000000000002 /* WatchConnectivitySyncService.swift */,
 				B60000030000000000000003 /* QgisPluginManager.swift */,
 				46CF0F731D721774BB34318E /* PhotoWatermarkService.swift */,
 				5731CBD1792C1B269379D34D /* LiveActivityBannerService.swift */,
@@ -354,6 +405,21 @@
 			path = Views;
 			sourceTree = "<group>";
 		};
+		627000010000000000000001 /* AMMMapsWatch */ = {
+			isa = PBXGroup;
+			children = (
+				62F000030000000000000003 /* AMMMapsWatchApp.swift */,
+				62F000040000000000000004 /* WatchGeoAndSensors.swift */,
+				62F000050000000000000005 /* WatchSyncManager.swift */,
+				62F000060000000000000006 /* WatchViewModel.swift */,
+				62F000070000000000000007 /* WatchScreens.swift */,
+				62F000080000000000000008 /* WatchMapView.swift */,
+				62F000090000000000000009 /* Info.plist */,
+				62F000100000000000000010 /* Assets.xcassets */,
+			);
+			path = AMMMapsWatch;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -365,11 +431,13 @@
 				CF5BDB0BEAFE176F9629192A /* Frameworks */,
 				C02F1309AF4906C92F1EAD44 /* Resources */,
 				53E000040000000000000004 /* Embed Foundation Extensions */,
+				62E000040000000000000004 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				53D000020000000000000002 /* PBXTargetDependency */,
+				62D000020000000000000002 /* PBXTargetDependency */,
 			);
 			name = AMMMaps;
 			productName = AMMMaps;
@@ -393,6 +461,23 @@
 			productReference = 53F000050000000000000005 /* AMMMapsLiveActivity.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		62A000010000000000000001 /* AMMMapsWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 62C000030000000000000003 /* Build configuration list for PBXNativeTarget "AMMMapsWatch" */;
+			buildPhases = (
+				62E000010000000000000001 /* Sources */,
+				62E000020000000000000002 /* Frameworks */,
+				62E000030000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AMMMapsWatch;
+			productName = AMMMapsWatch;
+			productReference = 62F000110000000000000011 /* AMMMapsWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -407,6 +492,9 @@
 						CreatedOnToolsVersion = 15.0;
 					};
 					53A000010000000000000001 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					62A000010000000000000001 = {
 						CreatedOnToolsVersion = 15.0;
 					};
 				};
@@ -427,6 +515,7 @@
 			targets = (
 				2E4D1F8DD1A713E2C2D688B6 /* AMMMaps */,
 				53A000010000000000000001 /* AMMMapsLiveActivity */,
+				62A000010000000000000001 /* AMMMapsWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -448,6 +537,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		62E000030000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				62B000100000000000000010 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -455,6 +552,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				62B000010000000000000001 /* WatchSyncModels.swift in Sources */,
+				62B000020000000000000002 /* WatchConnectivitySyncService.swift in Sources */,
 				A61000010000000000000001 /* AMMAiCopilotEngine.swift in Sources */,
 				A61000020000000000000002 /* IPadAiCopilotSheet.swift in Sources */,
 				A60000010000000000000001 /* MiningCadExportAndSurveyEngine.swift in Sources */,
@@ -532,6 +631,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		62E000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				62B000030000000000000003 /* WatchSyncModels.swift in Sources */,
+				62B000040000000000000004 /* AMMMapsWatchApp.swift in Sources */,
+				62B000050000000000000005 /* WatchGeoAndSensors.swift in Sources */,
+				62B000060000000000000006 /* WatchSyncManager.swift in Sources */,
+				62B000070000000000000007 /* WatchViewModel.swift in Sources */,
+				62B000080000000000000008 /* WatchScreens.swift in Sources */,
+				62B000090000000000000009 /* WatchMapView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -539,6 +652,11 @@
 			isa = PBXTargetDependency;
 			target = 53A000010000000000000001 /* AMMMapsLiveActivity */;
 			targetProxy = 53D000010000000000000001 /* PBXContainerItemProxy */;
+		};
+		62D000020000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 62A000010000000000000001 /* AMMMapsWatch */;
+			targetProxy = 62D000010000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -587,7 +705,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 611;
+				CURRENT_PROJECT_VERSION = 620;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMaps/App/Info.plist;
@@ -596,7 +714,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 6.1.0;
+				MARKETING_VERSION = 6.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -616,7 +734,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 611;
+				CURRENT_PROJECT_VERSION = 620;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMaps/App/Info.plist;
@@ -625,7 +743,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 6.1.0;
+				MARKETING_VERSION = 6.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -645,7 +763,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 611;
+				CURRENT_PROJECT_VERSION = 620;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMapsLiveActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
@@ -654,7 +772,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 6.1.0;
+				MARKETING_VERSION = 6.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps.liveactivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -672,7 +790,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 611;
+				CURRENT_PROJECT_VERSION = 620;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AMMMapsLiveActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
@@ -681,7 +799,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 6.1.0;
+				MARKETING_VERSION = 6.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps.liveactivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -691,6 +809,58 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				WRAPPER_EXTENSION = appex;
+			};
+			name = Release;
+		};
+		62C000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 620;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AMMMapsWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 6.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
+			};
+			name = Debug;
+		};
+		62C000020000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 620;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AMMMapsWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 6.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.geofield.maps.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 9.0;
 			};
 			name = Release;
 		};
@@ -720,6 +890,15 @@
 			buildConfigurations = (
 				53C000010000000000000001 /* Debug */,
 				53C000020000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		62C000030000000000000003 /* Build configuration list for PBXNativeTarget "AMMMapsWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				62C000010000000000000001 /* Debug */,
+				62C000020000000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -1,6 +1,6 @@
 workflows:
   amm-maps-universal-ipa:
-    name: AMM Maps v6.1.0 Universal (iPhone + iPad) Unsigned IPA
+    name: AMM Maps v6.2.0 Universal (iPhone + iPad + Apple Watch) Unsigned IPA
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
@@ -9,14 +9,13 @@ workflows:
       - name: Check Xcode version
         script: |
           xcodebuild -version
-      - name: Build AMM Maps Universal (iPhone + iPad) + Dynamic Island Release Unsigned
+      - name: Build AMM Maps Universal (iPhone + iPad + Apple Watch + Dynamic Island) Release Unsigned
         script: |
           set -e
           xcodebuild \
             -project AMMMaps.xcodeproj \
             -scheme AMMMaps \
             -configuration Release \
-            -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
@@ -26,11 +25,12 @@ workflows:
       - name: Package Unsigned .ipa
         script: |
           set -e
-          rm -rf build/Payload build/AMM-Maps-iOS-iPad-v6.1.0-unsigned.ipa
+          rm -rf build/Payload build/AMM-Maps-iOS-iPad-Watch-v6.2.0-unsigned.ipa
           mkdir -p build/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/AMMMaps.app build/Payload/
+          ls -la build/Payload/AMMMaps.app/Watch/
           cd build
-          zip -r AMM-Maps-iOS-iPad-v6.1.0-unsigned.ipa Payload
-          ls -lh AMM-Maps-iOS-iPad-v6.1.0-unsigned.ipa
+          zip -r AMM-Maps-iOS-iPad-Watch-v6.2.0-unsigned.ipa Payload
+          ls -lh AMM-Maps-iOS-iPad-Watch-v6.2.0-unsigned.ipa
     artifacts:
-      - build/AMM-Maps-iOS-iPad-v6.1.0-unsigned.ipa
+      - build/AMM-Maps-iOS-iPad-Watch-v6.2.0-unsigned.ipa
