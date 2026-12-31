@@ -598,5 +598,5 @@ final class WatchViewModel: ObservableObject {
 }
 
 private extension Array {
-    var sizeSafe: Int { max(1, count) }
+    var sizeSafe: Int { Swift.max(1, count) }
 }
