@@ -1767,7 +1767,7 @@ final class PolycamLidarController: NSObject, ObservableObject, ARSessionDelegat
 
         let geom = buildSharedIndexedGeometry(vertices: vertices, triangles: triangles) { v in
             let t = Swift.min(1.0, Swift.max(0.0, (v.position.y - minY) / spanY))
-            return hypsometricColor(t: t)
+            return self.hypsometricColor(t: t)
         }
         let mat = SCNMaterial()
         mat.lightingModel = .lambert
