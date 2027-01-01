@@ -22,8 +22,8 @@ targets:
       base:
         PRODUCT_NAME: AMMMaps
         PRODUCT_BUNDLE_IDENTIFIER: com.geofield.maps
-        MARKETING_VERSION: "6.2.0"
-        CURRENT_PROJECT_VERSION: "620"
+        MARKETING_VERSION: "6.3.0"
+        CURRENT_PROJECT_VERSION: "630"
         INFOPLIST_FILE: AMMMaps/App/Info.plist
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -47,8 +47,8 @@ targets:
       base:
         PRODUCT_NAME: AMMMapsLiveActivity
         PRODUCT_BUNDLE_IDENTIFIER: com.geofield.maps.liveactivity
-        MARKETING_VERSION: "6.2.0"
-        CURRENT_PROJECT_VERSION: "620"
+        MARKETING_VERSION: "6.3.0"
+        CURRENT_PROJECT_VERSION: "630"
         INFOPLIST_FILE: AMMMapsLiveActivity/Info.plist
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -69,8 +69,8 @@ targets:
       base:
         PRODUCT_NAME: AMMMapsWatch
         PRODUCT_BUNDLE_IDENTIFIER: com.geofield.maps.watchkitapp
-        MARKETING_VERSION: "6.2.0"
-        CURRENT_PROJECT_VERSION: "620"
+        MARKETING_VERSION: "6.3.0"
+        CURRENT_PROJECT_VERSION: "630"
         INFOPLIST_FILE: AMMMapsWatch/Info.plist
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "4"
