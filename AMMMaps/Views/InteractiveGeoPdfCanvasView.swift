@@ -548,7 +548,8 @@ struct InteractiveGeoPdfCanvasView: View {
             let layerAllowsLabel = pm.sourceLayerId.map { !mutedLabelLayerIds.contains($0) } ?? true
             if showLabels && layerAllowsLabel && !pm.title.isEmpty {
                 let labelY = (sym.anchor == .bottomCenter) ? (sp.y + 9) : (sp.y + renderedHalfHeight + 9)
-                let labelText = Text(pm.title)
+                let displayLabel = pm.collabUpdatedBy.isEmpty ? pm.title : "\(pm.title) (\(pm.collabUpdatedBy))"
+                let labelText = Text(displayLabel)
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(.white)
                 let resolved = context.resolve(labelText)

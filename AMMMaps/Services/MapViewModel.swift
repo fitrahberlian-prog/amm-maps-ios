@@ -100,8 +100,13 @@ final class MapViewModel: ObservableObject {
     @Published var completedStakeoutLabels: Set<String> = []
     private var stakeoutArrivedSince: Date? = nil
 
+    // v7.2.0 Real-Time Online Shift Grade Control Collaboration
+    @Published var collabConfig: CollabConfig = CollabConfig.load()
+    @Published var collabStatus: CollabStatus = CollabStatus()
+
     let locationManager = LocationElevationManager()
     let handoffManager = HandoffManager.shared
+    let collabManager = LiveCollabSyncManager()
     private let repo = MapRepository.shared
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
@@ -159,6 +164,25 @@ final class MapViewModel: ObservableObject {
         }
         startUnsafeRadiusRepeatingLoop()
         setupWatchConnectivitySync()
+        setupLiveCollabSync()
+    }
+
+    private func setupLiveCollabSync() {
+        collabManager.onRemoteSnapshot = { [weak self] points, deletedIds in
+            self?.applyRemoteCollabSnapshot(points: points, deletedIds: deletedIds)
+        }
+        collabManager.onRemotePointUpserted = { [weak self] point, event in
+            self?.applyRemoteCollabUpsert(point: point, event: event)
+        }
+        collabManager.onRemotePointDeleted = { [weak self] pointId, event in
+            self?.applyRemoteCollabDelete(pointId: pointId, event: event)
+        }
+        collabManager.$status
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] st in
+                self?.collabStatus = st
+            }
+            .store(in: &cancellables)
     }
 
     private func setupWatchConnectivitySync() {
@@ -851,7 +875,7 @@ final class MapViewModel: ObservableObject {
         let sym = AvenzaSymbolCatalog.byId(draft.symbolId)
         let pagePt = map.isOsmMap ? nil : map.transform.geoToPage(lat: draft.latitude, lon: draft.longitude)
 
-        let record = UserPlacemark(
+        let baseRecord = UserPlacemark(
             id: draft.existingId ?? UUID().uuidString,
             mapId: map.id,
             title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Titik Tanpa Nama" : draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -875,7 +899,18 @@ final class MapViewModel: ObservableObject {
             createdAt: draft.existingId != nil ? draft.createdAt : now,
             updatedAt: now
         )
+        let record = collabStatus.isActive
+            ? baseRecord.withCollabAuthor(
+                userName: collabStatus.userName,
+                areaName: collabStatus.areaName,
+                roomCode: collabStatus.roomCode,
+                isNew: draft.existingId == nil
+            )
+            : baseRecord
         repo.upsertPlacemark(record)
+        if collabStatus.isActive {
+            collabManager.pushUpsert(record)
+        }
         placemarks = repo.listPlacemarks(for: map.id)
         refreshMaps()
         editingDraft = nil
@@ -884,6 +919,9 @@ final class MapViewModel: ObservableObject {
 
     func deletePlacemark(_ pm: UserPlacemark) {
         repo.deletePlacemark(pm)
+        if collabStatus.isActive {
+            collabManager.pushDelete(pointId: pm.id)
+        }
         if let map = activeMap {
             placemarks = repo.listPlacemarks(for: map.id)
         }
@@ -2197,13 +2235,188 @@ final class MapViewModel: ObservableObject {
     }
 
     private func persistMovedPlacemark(_ updated: UserPlacemark) {
-        repo.upsertPlacemark(updated)
-        placemarks = repo.listPlacemarks(for: updated.mapId)
-        if selectedPlacemark?.id == updated.id {
-            selectedPlacemark = updated
+        var moved = updated
+        moved.updatedAt = Date().timeIntervalSince1970
+        let finalPm = collabStatus.isActive
+            ? moved.withCollabAuthor(
+                userName: collabStatus.userName,
+                areaName: collabStatus.areaName,
+                roomCode: collabStatus.roomCode,
+                isNew: false
+            )
+            : moved
+        repo.upsertPlacemark(finalPm)
+        if collabStatus.isActive {
+            collabManager.pushUpsert(finalPm)
+        }
+        placemarks = repo.listPlacemarks(for: finalPm.mapId)
+        if selectedPlacemark?.id == finalPm.id {
+            selectedPlacemark = finalPm
         }
         scheduleHandoffBroadcast()
         showToast("Posisi pin diperbarui")
+    }
+
+    // MARK: - v7.2.0 Real-Time Online Shift Grade Control Collaboration
+
+    func joinCollabRoom(_ config: CollabConfig) {
+        let cleanUser = config.userName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanRoom = config.cleanRoomCode
+        guard !cleanUser.isEmpty, !cleanRoom.isEmpty else {
+            showToast("Isi Nama User dan Kode Room terlebih dahulu")
+            return
+        }
+        var normalized = config
+        normalized.userName = cleanUser
+        normalized.roomCode = cleanRoom
+        normalized.areaName = config.areaName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if normalized.areaName.isEmpty { normalized.areaName = "Barat" }
+        collabConfig = normalized
+
+        let localPoints: [UserPlacemark] = normalized.autoSyncLocalOnJoin
+            ? placemarks.map { pm in
+                pm.collabUpdatedBy.isEmpty
+                    ? pm.withCollabAuthor(userName: cleanUser, areaName: normalized.areaName, roomCode: cleanRoom, isNew: true)
+                    : pm
+            }
+            : []
+
+        collabManager.joinRoom(config: normalized, localMapPoints: localPoints)
+        showToast("Menghubungkan ke Room \(cleanRoom) (\(normalized.areaName))...")
+    }
+
+    func leaveCollabRoom() {
+        collabManager.leaveRoom(clearPending: true)
+        showToast("Keluar dari Room Kolaborasi")
+    }
+
+    func syncCollabBatchNow() {
+        guard collabStatus.isActive else { return }
+        let pts = placemarks.map { pm in
+            pm.collabUpdatedBy.isEmpty
+                ? pm.withCollabAuthor(userName: collabStatus.userName, areaName: collabStatus.areaName, roomCode: collabStatus.roomCode, isNew: true)
+                : pm
+        }
+        collabManager.pushManualBatchSync(localPoints: pts)
+        showToast("Sinkronisasi \(pts.count) titik ke Room \(collabStatus.roomCode)...")
+    }
+
+    private func remoteTimestampSeconds(_ rawMs: Int64, fallback: Double) -> Double {
+        guard rawMs > 0 else { return fallback }
+        // Accept both milliseconds (>= 1e12) and seconds defensively
+        return rawMs > 1_000_000_000_000 ? (Double(rawMs) / 1000.0) : Double(rawMs)
+    }
+
+    private func remoteToLocalPlacemark(
+        _ remote: CollabRemotePoint,
+        map: PdfMapRecord,
+        roomCode: String,
+        existing: UserPlacemark?
+    ) -> UserPlacemark {
+        let computedPage = map.isOsmMap ? nil : map.transform.geoToPage(lat: remote.latitude, lon: remote.longitude)
+        let sym = AvenzaSymbolCatalog.byId(remote.symbolId)
+        var attrs = remote.attributes
+        if !remote.createdBy.isEmpty { attrs["collab_created_by"] = remote.createdBy }
+        if !remote.updatedBy.isEmpty { attrs["collab_updated_by"] = remote.updatedBy }
+        if !remote.updatedByArea.isEmpty { attrs["collab_updated_by_area"] = remote.updatedByArea }
+        if !roomCode.isEmpty { attrs["collab_room_code"] = roomCode }
+
+        let nowSec = Date().timeIntervalSince1970
+        let createdSec = remoteTimestampSeconds(remote.createdAtMs, fallback: existing?.createdAt ?? nowSec)
+        let updatedSec = remoteTimestampSeconds(remote.updatedAtMs, fallback: nowSec)
+
+        return UserPlacemark(
+            id: remote.id,
+            mapId: map.id,
+            title: remote.title.isEmpty ? "Titik GC" : remote.title,
+            description: remote.description,
+            category: remote.category.isEmpty ? "Grade Control" : remote.category,
+            colorHex: remote.colorHex.isEmpty ? sym.fallbackColorHex : remote.colorHex,
+            symbolId: sym.id,
+            sourceLayerId: existing?.sourceLayerId,
+            folderPath: remote.folderPath,
+            oreGrade: remote.oreGrade,
+            miningMethod: remote.miningMethod,
+            assayValue: remote.assayValue,
+            attributes: attrs,
+            latitude: remote.latitude,
+            longitude: remote.longitude,
+            altitude: remote.altitude,
+            pageX: computedPage?.x ?? existing?.pageX,
+            pageY: computedPage?.y ?? existing?.pageY,
+            gpsAccuracyMeters: remote.gpsAccuracyMeters,
+            photoPath: existing?.photoPath,
+            createdAt: createdSec,
+            updatedAt: updatedSec
+        )
+    }
+
+    private func applyRemoteCollabSnapshot(points: [CollabRemotePoint], deletedIds: Set<String>) {
+        guard let map = activeMap else { return }
+        let roomCode = collabStatus.roomCode
+        let existingList = repo.listPlacemarks(for: map.id)
+        let existingById = Dictionary(uniqueKeysWithValues: existingList.map { ($0.id, $0) })
+        var changed = 0
+
+        for delId in deletedIds {
+            if let ex = existingById[delId] {
+                repo.deletePlacemark(ex)
+                changed += 1
+            }
+        }
+        for pt in points {
+            let ex = existingById[pt.id]
+            let remoteUpdatedSec = remoteTimestampSeconds(pt.updatedAtMs, fallback: Date().timeIntervalSince1970)
+            if ex == nil || remoteUpdatedSec >= (ex?.updatedAt ?? 0) {
+                let mapped = remoteToLocalPlacemark(pt, map: map, roomCode: roomCode, existing: ex)
+                repo.upsertPlacemark(mapped)
+                changed += 1
+            }
+        }
+        if changed > 0 {
+            let refreshed = repo.listPlacemarks(for: map.id)
+            placemarks = refreshed
+            if let selId = selectedPlacemark?.id {
+                selectedPlacemark = refreshed.first(where: { $0.id == selId })
+            }
+            refreshMaps()
+        }
+    }
+
+    private func applyRemoteCollabUpsert(point: CollabRemotePoint, event: CollabActivityItem?) {
+        guard let map = activeMap else { return }
+        let roomCode = collabStatus.roomCode
+        let existing = placemarks.first(where: { $0.id == point.id })
+        let remoteUpdatedSec = remoteTimestampSeconds(point.updatedAtMs, fallback: Date().timeIntervalSince1970)
+        if let ex = existing, ex.updatedAt > remoteUpdatedSec + 0.001 {
+            return
+        }
+        let mapped = remoteToLocalPlacemark(point, map: map, roomCode: roomCode, existing: existing)
+        repo.upsertPlacemark(mapped)
+        let refreshed = repo.listPlacemarks(for: map.id)
+        placemarks = refreshed
+        if selectedPlacemark?.id == mapped.id {
+            selectedPlacemark = mapped
+        }
+        refreshMaps()
+        if let ev = event {
+            showToast("Live: \(ev.formattedHeadline())")
+        }
+    }
+
+    private func applyRemoteCollabDelete(pointId: String, event: CollabActivityItem?) {
+        guard let map = activeMap else { return }
+        if let ex = placemarks.first(where: { $0.id == pointId }) {
+            repo.deletePlacemark(ex)
+            placemarks = repo.listPlacemarks(for: map.id)
+            if selectedPlacemark?.id == pointId {
+                selectedPlacemark = nil
+            }
+            refreshMaps()
+        }
+        if let ev = event {
+            showToast("Live: \(ev.formattedHeadline())")
+        }
     }
 
     // Radius Tidak Aman Controls (instant re-evaluation & clear on delete/toggle)

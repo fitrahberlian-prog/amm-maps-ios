@@ -191,3 +191,218 @@ struct UnsafeRadiusSheet: View {
         }
     }
 }
+
+// MARK: - v7.2.0 Kolaborasi Shift Live (Grade Control Multi-User Real-Time)
+
+struct LiveCollabShiftSheet: View {
+    @ObservedObject var viewModel: MapViewModel
+    let isDark: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var userName: String = ""
+    @State private var areaName: String = "Barat"
+    @State private var roomCode: String = ""
+    @State private var serverUrl: String = defaultCollabServerURL
+    @State private var autoSyncLocal: Bool = true
+    @State private var showServerConfig: Bool = false
+
+    private static let timeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm"
+        return df
+    }()
+
+    var body: some View {
+        NavigationStack {
+            List {
+                // Live Status Banner
+                if viewModel.collabStatus.isActive {
+                    let st = viewModel.collabStatus
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Circle()
+                                    .fill(st.isConnected ? Color(hex: 0x4ADE80) : Color(hex: 0xFBBF24))
+                                    .frame(width: 9, height: 9)
+                                Text(st.isConnected ? "LIVE • Room \(st.roomCode)" : st.statusText)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundColor(.white)
+                                Spacer()
+                                if st.pendingQueueCount > 0 {
+                                    Text("Antre \(st.pendingQueueCount)")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundColor(Color(hex: 0xFDE047))
+                                }
+                            }
+                            Text("User: \(st.userName) (\(st.areaName)) • Online: \(max(1, st.members.count))")
+                                .font(.caption)
+                                .foregroundColor(Color.white.opacity(0.9))
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .listRowBackground(st.isConnected ? Color(hex: 0x065F46) : Color(hex: 0x92400E))
+                }
+
+                Section("Identitas & Area Split Shift") {
+                    TextField("Nama User / Geologist (mis. Fitra)", text: $userName)
+                        .disabled(viewModel.collabStatus.isActive)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(CollabConfig.areaPresets, id: \.self) { preset in
+                                Button(preset) {
+                                    if !viewModel.collabStatus.isActive {
+                                        areaName = preset
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(areaName.caseInsensitiveCompare(preset) == .orderedSame ? Color(hex: 0x0F766E) : .secondary)
+                                .disabled(viewModel.collabStatus.isActive)
+                            }
+                        }
+                    }
+
+                    TextField("Area custom (mis. Pit Utara)", text: $areaName)
+                        .disabled(viewModel.collabStatus.isActive)
+                }
+
+                Section("Room Shift Bersama") {
+                    HStack(spacing: 8) {
+                        TextField("Kode Room (mis. GC-4821)", text: $roomCode)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .disabled(viewModel.collabStatus.isActive)
+                        if !viewModel.collabStatus.isActive {
+                            Button("Buat") {
+                                roomCode = CollabConfig.generateRoomCode()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Button {
+                            let code = roomCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                            if !code.isEmpty {
+                                UIPasteboard.general.string = code
+                                viewModel.showToast("Kode Room \(code) disalin")
+                            }
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    if !viewModel.collabStatus.isActive {
+                        Toggle("Bagikan titik peta ini saat gabung", isOn: $autoSyncLocal)
+                    }
+
+                    if viewModel.collabStatus.isActive {
+                        HStack(spacing: 10) {
+                            Button {
+                                viewModel.syncCollabBatchNow()
+                            } label: {
+                                Label("Sinkron Ulang", systemImage: "arrow.triangle.2.circlepath")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+
+                            Button(role: .destructive) {
+                                viewModel.leaveCollabRoom()
+                            } label: {
+                                Label("Keluar Room", systemImage: "rectangle.portrait.and.arrow.right")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(hex: 0xDC2626))
+                        }
+                    } else {
+                        Button {
+                            let trimmedCode = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let finalCode = trimmedCode.isEmpty ? CollabConfig.generateRoomCode() : trimmedCode
+                            roomCode = finalCode
+                            let cfg = CollabConfig(
+                                userName: userName.trimmingCharacters(in: .whitespacesAndNewlines),
+                                areaName: areaName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Barat" : areaName.trimmingCharacters(in: .whitespacesAndNewlines),
+                                roomCode: finalCode,
+                                serverUrl: serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? defaultCollabServerURL : serverUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+                                autoSyncLocalOnJoin: autoSyncLocal
+                            )
+                            viewModel.joinCollabRoom(cfg)
+                        } label: {
+                            Label("Gabung / Mulai Kolaborasi Live", systemImage: "person.3.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(hex: 0x0F766E))
+                    }
+                }
+
+                if viewModel.collabStatus.isActive && !viewModel.collabStatus.members.isEmpty {
+                    Section("Tim Online (\(viewModel.collabStatus.members.count))") {
+                        ForEach(viewModel.collabStatus.members) { m in
+                            HStack {
+                                Image(systemName: m.device == "ipad" ? "ipad" : "iphone")
+                                    .foregroundColor(Color(hex: 0x10B981))
+                                Text(m.user)
+                                    .font(.subheadline.weight(.semibold))
+                                Text(m.device.uppercased())
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                if !m.area.isEmpty {
+                                    Text(m.area)
+                                        .font(.caption.weight(.bold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color(hex: 0x0F766E).opacity(0.16))
+                                        .foregroundColor(Color(hex: 0x0F766E))
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if viewModel.collabStatus.isActive && !viewModel.collabStatus.activity.isEmpty {
+                    Section("Aktivitas Real-Time") {
+                        ForEach(viewModel.collabStatus.activity.prefix(12)) { act in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(act.formattedHeadline())
+                                    .font(.caption)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: Double(act.timestampMs) / 1000.0)))
+                                    .font(.caption2.monospaced())
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    DisclosureGroup("Pengaturan Server Sync", isExpanded: $showServerConfig) {
+                        TextField("Server URL", text: $serverUrl)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(viewModel.collabStatus.isActive)
+                    }
+                }
+            }
+            .navigationTitle("Kolaborasi Shift Live")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tutup") { dismiss() }
+                }
+            }
+            .onAppear {
+                let cfg = viewModel.collabConfig
+                userName = cfg.userName
+                areaName = cfg.areaName.isEmpty ? "Barat" : cfg.areaName
+                roomCode = cfg.roomCode
+                serverUrl = cfg.serverUrl.isEmpty ? defaultCollabServerURL : cfg.serverUrl
+                autoSyncLocal = cfg.autoSyncLocalOnJoin
+            }
+        }
+    }
+}
+

@@ -35,6 +35,7 @@ struct MapViewerView: View {
     @State private var showArStakeout = false
     @State private var showLidarScanner = false
     @State private var showGeofenceSheet = false
+    @State private var showCollabSheet = false
     @State private var showMoreMenuSheet = false
     @State private var dismissedCompassAlert = false
     @State private var zoomCommand: MapZoomCommand? = nil
@@ -173,6 +174,38 @@ struct MapViewerView: View {
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
 
+                if viewModel.collabStatus.isActive {
+                    let cSt = viewModel.collabStatus
+                    Button {
+                        showCollabSheet = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(cSt.isConnected ? Color(hex: 0x4ADE80) : Color(hex: 0xFBBF24))
+                                .frame(width: 8, height: 8)
+                            Text(
+                                cSt.isConnected
+                                    ? "LIVE • \(cSt.roomCode) • \(max(1, cSt.members.count)) tim (\(cSt.userName)/\(cSt.areaName))"
+                                    : "\(cSt.roomCode) • Offline\(cSt.pendingQueueCount > 0 ? " (Antre \(cSt.pendingQueueCount))" : "")"
+                            )
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                            Spacer()
+                            Text("Detail")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(Color(hex: 0xA7F3D0))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(cSt.isConnected ? Color(hex: 0x065F46, alpha: 0.92) : Color(hex: 0x92400E, alpha: 0.92))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+                }
+
                 Spacer()
 
                 HStack(alignment: .bottom) {
@@ -243,13 +276,22 @@ struct MapViewerView: View {
             UnsafeRadiusSheet(viewModel: viewModel, isDark: isDark)
                 .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showCollabSheet) {
+            LiveCollabShiftSheet(viewModel: viewModel, isDark: isDark)
+                .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showMoreMenuSheet) {
             MapMoreOptionsSheet(
                 isOsmMap: map.isOsmMap,
                 currentBasemap: viewModel.osmBasemapStyle,
+                collabBadgeText: viewModel.collabStatus.isActive ? "LIVE • \(viewModel.collabStatus.roomCode)" : nil,
                 onSelectBasemap: { style in
                     viewModel.setOsmBasemapStyle(style)
                     showMoreMenuSheet = false
+                },
+                onLiveCollab: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showCollabSheet = true }
                 },
                 onLocationSource: {
                     showMoreMenuSheet = false
@@ -1365,7 +1407,9 @@ private struct ExportOptionsSheet: View {
 private struct MapMoreOptionsSheet: View {
     let isOsmMap: Bool
     let currentBasemap: OsmBasemapStyle
+    let collabBadgeText: String?
     let onSelectBasemap: (OsmBasemapStyle) -> Void
+    let onLiveCollab: () -> Void
     let onLocationSource: () -> Void
     let onRtkClient: () -> Void
     let onHandoff: () -> Void
@@ -1385,6 +1429,22 @@ private struct MapMoreOptionsSheet: View {
         NavigationStack {
             List {
                 Section("Navigasi & Lapangan") {
+                    Button(action: onLiveCollab) {
+                        HStack {
+                            Label("Kolaborasi Shift (Live)", systemImage: "person.3.fill")
+                                .foregroundColor(Color(hex: 0x0F766E))
+                            Spacer()
+                            if let badge = collabBadgeText {
+                                Text(badge)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color(hex: 0x059669))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
                     Button(action: onLocationSource) {
                         Label("Sumber Lokasi", systemImage: "location.circle")
                     }

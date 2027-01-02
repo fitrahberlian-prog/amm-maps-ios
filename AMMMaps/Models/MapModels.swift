@@ -140,6 +140,34 @@ struct UserPlacemark: Identifiable, Codable, Equatable {
         if !assayValue.trimmingCharacters(in: .whitespaces).isEmpty { parts.append("Assay: \(assayValue)") }
         return parts.joined(separator: " | ")
     }
+
+    var collabCreatedBy: String { attributes["collab_created_by"] ?? "" }
+    var collabUpdatedBy: String { attributes["collab_updated_by"] ?? collabCreatedBy }
+    var collabUpdatedByArea: String { attributes["collab_updated_by_area"] ?? "" }
+    var collabRoomCode: String { attributes["collab_room_code"] ?? "" }
+
+    func collabAuthorSummary() -> String {
+        let user = collabUpdatedBy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if user.isEmpty { return "" }
+        let area = collabUpdatedByArea.trimmingCharacters(in: .whitespacesAndNewlines)
+        return area.isEmpty ? user : "\(user) (\(area))"
+    }
+
+    func withCollabAuthor(userName: String, areaName: String, roomCode: String, isNew: Bool) -> UserPlacemark {
+        let cleanUser = userName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanArea = areaName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanRoom = roomCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = self
+        var nextAttrs = attributes
+        if isNew || (nextAttrs["collab_created_by"] ?? "").isEmpty {
+            if !cleanUser.isEmpty { nextAttrs["collab_created_by"] = cleanUser }
+        }
+        if !cleanUser.isEmpty { nextAttrs["collab_updated_by"] = cleanUser }
+        if !cleanArea.isEmpty { nextAttrs["collab_updated_by_area"] = cleanArea }
+        if !cleanRoom.isEmpty { nextAttrs["collab_room_code"] = cleanRoom }
+        next.attributes = nextAttrs
+        return next
+    }
 }
 
 struct KmlLayerRecord: Identifiable, Codable, Equatable {

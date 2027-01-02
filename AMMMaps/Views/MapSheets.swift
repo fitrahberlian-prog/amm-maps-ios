@@ -597,6 +597,26 @@ struct PlacemarkDetailSheet: View {
                         Spacer()
                     }
 
+                    // Live Collaboration User Attribution
+                    let authorSummary = placemark.collabAuthorSummary()
+                    if !authorSummary.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            let updatedDate = Date(timeIntervalSince1970: placemark.updatedAt)
+                            Text("Diperbarui oleh: \(authorSummary) • \(updatedDate.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(isDark ? Color(hex: 0x6EE7B7) : Color(hex: 0x065F46))
+                            if !placemark.collabCreatedBy.isEmpty && placemark.collabCreatedBy != placemark.collabUpdatedBy {
+                                Text("Dibuat pertama oleh: \(placemark.collabCreatedBy)")
+                                    .font(.caption2)
+                                    .foregroundColor(isDark ? Color(hex: 0xA7F3D0) : Color(hex: 0x047857))
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(hex: isDark ? 0x064E3B : 0xD1FAE5))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+
                     // Mining summary badge if present
                     let mining = placemark.miningSummary()
                     if !mining.isEmpty {
@@ -982,6 +1002,12 @@ struct LayersAndPointsSheet: View {
                                                 Text(summary)
                                                     .font(.caption2.weight(.semibold))
                                                     .foregroundColor(AMMTheme.amberAccent)
+                                            }
+                                            let authorInfo = pm.collabAuthorSummary()
+                                            if !authorInfo.isEmpty {
+                                                Text("Oleh: \(authorInfo)")
+                                                    .font(.caption2.weight(.medium))
+                                                    .foregroundColor(Color(hex: 0x0F766E))
                                             }
                                             Text(GeoMath.formatCoordinate(
                                                 GeoPoint(latitude: pm.latitude, longitude: pm.longitude),

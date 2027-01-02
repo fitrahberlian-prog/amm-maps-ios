@@ -5,7 +5,7 @@ import UIKit
 /// Automatic short app version formatter (e.g. "5.1.0" -> "5.1").
 enum AMMAppVersion {
     static var full: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.1.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.2.0"
     }
 
     static var short: String {

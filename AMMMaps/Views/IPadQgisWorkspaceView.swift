@@ -37,6 +37,7 @@ struct IPadQgisWorkspaceView: View {
     @State private var showArStakeoutSheet = false
     @State private var showLidarSheet = false
     @State private var showGeofenceSheet = false
+    @State private var showCollabSheet = false
     @State private var showAreaTonnageSheet = false
     @State private var showSplitCompareSheet = false
     @State private var showSuperToolbox = false
@@ -75,6 +76,7 @@ struct IPadQgisWorkspaceView: View {
                 onOpenArStakeout: { showArStakeoutSheet = true },
                 onOpenLidar: { showLidarSheet = true },
                 onOpenGeofence: { showGeofenceSheet = true },
+                onOpenLiveCollab: { showCollabSheet = true },
                 onOpenStakeout: { showStakeoutSheet = true },
                 onOpenHandoff: { showHandoffSheet = true },
                 onOpenLocationSource: { showLocationSourceSheet = true },
@@ -167,7 +169,8 @@ struct IPadQgisWorkspaceView: View {
             showSplitCompareSheet: $showSplitCompareSheet,
             showArStakeoutSheet: $showArStakeoutSheet,
             showLidarSheet: $showLidarSheet,
-            showGeofenceSheet: $showGeofenceSheet
+            showGeofenceSheet: $showGeofenceSheet,
+            showCollabSheet: $showCollabSheet
         ))
         .modifier(IPadV6SuperStudioSheetsModifier(
             viewModel: viewModel,
@@ -665,6 +668,7 @@ private struct IPadQgisTopRibbon: View {
     let onOpenArStakeout: () -> Void
     let onOpenLidar: () -> Void
     let onOpenGeofence: () -> Void
+    let onOpenLiveCollab: () -> Void
     let onOpenStakeout: () -> Void
     let onOpenHandoff: () -> Void
     let onOpenLocationSource: () -> Void
@@ -946,6 +950,26 @@ private struct IPadQgisTopRibbon: View {
 
     private var trailingControlsGroup: some View {
         HStack(spacing: 6) {
+            if viewModel.collabStatus.isActive {
+                let cSt = viewModel.collabStatus
+                Button(action: onOpenLiveCollab) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(cSt.isConnected ? Color(hex: 0x4ADE80) : Color(hex: 0xFBBF24))
+                            .frame(width: 7, height: 7)
+                        Text(cSt.isConnected ? "LIVE \(cSt.roomCode) • \(max(1, cSt.members.count))" : "\(cSt.roomCode) • Offline")
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(cSt.isConnected ? Color(hex: 0x059669) : Color(hex: 0xB45309))
+                    .clipShape(Capsule())
+                }
+                .help("Kolaborasi Shift Live (\(cSt.userName)/\(cSt.areaName))")
+            }
+
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { showRightDrawer.toggle() }
             } label: {
@@ -959,6 +983,14 @@ private struct IPadQgisTopRibbon: View {
             .help("Tabel Atribut & Inspector")
 
             Menu {
+                Button(action: onOpenLiveCollab) {
+                    Label(
+                        viewModel.collabStatus.isActive
+                            ? "Kolaborasi Shift (LIVE • \(viewModel.collabStatus.roomCode))"
+                            : "Kolaborasi Shift (Live)",
+                        systemImage: "person.3.fill"
+                    )
+                }
                 Button(action: onOpenHandoff) {
                     Label(handoffManager.isBroadcasting ? "Handoff (Aktif)" : "Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")
                 }
@@ -1509,6 +1541,13 @@ private struct IPadQgisLeftDrawer: View {
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
+                                let authorInfo = pm.collabAuthorSummary()
+                                if !authorInfo.isEmpty {
+                                    Text("Oleh: \(authorInfo)")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(Color(hex: 0x0F766E))
+                                        .lineLimit(1)
+                                }
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
@@ -2284,6 +2323,7 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
     @Binding var showArStakeoutSheet: Bool
     @Binding var showLidarSheet: Bool
     @Binding var showGeofenceSheet: Bool
+    @Binding var showCollabSheet: Bool
 
     func body(content: Content) -> some View {
         content
@@ -2311,6 +2351,10 @@ private struct IPadQgisProV50SheetsModifier: ViewModifier {
             }
             .sheet(isPresented: $showGeofenceSheet) {
                 UnsafeRadiusSheet(viewModel: viewModel, isDark: isDark)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showCollabSheet) {
+                LiveCollabShiftSheet(viewModel: viewModel, isDark: isDark)
                     .presentationDetents([.medium, .large])
             }
     }
