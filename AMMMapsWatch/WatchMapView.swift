@@ -23,6 +23,7 @@ struct WatchMapView: View {
     @State private var canvasSize: CGSize = CGSize(width: 180, height: 220)
     @State private var tileTick: Int = 0
     @State private var detailRequestTask: Task<Void, Never>?
+    @State private var isFollowingGps: Bool = false
 
     private let pdfMinZoom = 0.9
     private let pdfMaxZoom = 14.0
@@ -61,6 +62,7 @@ struct WatchMapView: View {
                 .gesture(
                     DragGesture(minimumDistance: 2)
                         .onChanged { value in
+                            if isFollowingGps { isFollowingGps = false }
                             let dx = value.translation.width - lastDrag.width
                             let dy = value.translation.height - lastDrag.height
                             lastDrag = value.translation
@@ -68,6 +70,7 @@ struct WatchMapView: View {
                         }
                         .onEnded { _ in
                             lastDrag = .zero
+                            persistViewport()
                             scheduleHighResDetailTile()
                         }
                 )
@@ -82,6 +85,7 @@ struct WatchMapView: View {
                 VStack(spacing: 2) {
                     HStack(spacing: 4) {
                         Button {
+                            persistViewport()
                             viewModel.goBack()
                         } label: {
                             Image(systemName: "chevron.left")
@@ -189,13 +193,14 @@ struct WatchMapView: View {
                     } else {
                         HStack(spacing: 10) {
                             Button {
-                                centerOnGpsPreservingZoom()
+                                isFollowingGps = true
+                                centerOnGpsPreservingZoom(silent: false)
                             } label: {
-                                Image(systemName: "location.fill")
+                                Image(systemName: isFollowingGps ? "location.north.line.fill" : "location.fill")
                                     .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(WatchPalette.accentCyan)
+                                    .foregroundColor(isFollowingGps ? .white : WatchPalette.accentCyan)
                                     .frame(width: 30, height: 30)
-                                    .background(Color(watchHex: 0x1E293B, alpha: 0.9))
+                                    .background(isFollowingGps ? Color(watchHex: 0x2563EB) : Color(watchHex: 0x1E293B, alpha: 0.9))
                                     .clipShape(Circle())
                             }
                             .buttonStyle(.plain)
@@ -226,8 +231,16 @@ struct WatchMapView: View {
                 canvasSize = geo.size
                 initializeViewport()
             }
+            .onDisappear {
+                persistViewport()
+            }
             .onChange(of: geo.size) { newSize in
                 canvasSize = newSize
+            }
+            .onChange(of: viewModel.gpsFix) { _ in
+                if isFollowingGps {
+                    centerOnGpsPreservingZoom(silent: true)
+                }
             }
         }
         .ignoresSafeArea()
@@ -473,14 +486,57 @@ struct WatchMapView: View {
     private func drawGpsBlueDot(ctx: inout GraphicsContext, at pt: CGPoint, headingDeg: Double?) {
         if let h = headingDeg {
             let rad = (h - 90.0) * .pi / 180.0
-            let spread = 28.0 * .pi / 180.0
-            let coneLen = 20.0
-            var cone = Path()
-            cone.move(to: pt)
-            cone.addLine(to: CGPoint(x: pt.x + cos(rad - spread) * coneLen, y: pt.y + sin(rad - spread) * coneLen))
-            cone.addLine(to: CGPoint(x: pt.x + cos(rad + spread) * coneLen, y: pt.y + sin(rad + spread) * coneLen))
-            cone.closeSubpath()
-            ctx.fill(cone, with: .color(Color(watchHex: 0x3B82F6, alpha: 0.42)))
+            let outerSpread = 32.0 * .pi / 180.0
+            let outerLen: CGFloat = 34.0
+            var outerBeam = Path()
+            outerBeam.move(to: pt)
+            outerBeam.addArc(
+                center: pt,
+                radius: outerLen,
+                startAngle: .radians(rad - outerSpread),
+                endAngle: .radians(rad + outerSpread),
+                clockwise: false
+            )
+            outerBeam.closeSubpath()
+            ctx.fill(
+                outerBeam,
+                with: .radialGradient(
+                    Gradient(colors: [
+                        Color(watchHex: 0x38BDF8, alpha: 0.72),
+                        Color(watchHex: 0x2563EB, alpha: 0.36),
+                        Color(watchHex: 0x38BDF8, alpha: 0.0)
+                    ]),
+                    center: pt,
+                    startRadius: 3.0,
+                    endRadius: outerLen
+                )
+            )
+
+            let innerSpread = 16.0 * .pi / 180.0
+            let innerLen: CGFloat = 24.0
+            var innerBeam = Path()
+            innerBeam.move(to: pt)
+            innerBeam.addArc(
+                center: pt,
+                radius: innerLen,
+                startAngle: .radians(rad - innerSpread),
+                endAngle: .radians(rad + innerSpread),
+                clockwise: false
+            )
+            innerBeam.closeSubpath()
+            ctx.fill(
+                innerBeam,
+                with: .radialGradient(
+                    Gradient(colors: [
+                        Color.white.opacity(0.62),
+                        Color(watchHex: 0x38BDF8, alpha: 0.25),
+                        Color(watchHex: 0x38BDF8, alpha: 0.0)
+                    ]),
+                    center: pt,
+                    startRadius: 2.0,
+                    endRadius: innerLen
+                )
+            )
         }
         ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 10, y: pt.y - 10, width: 20, height: 20)), with: .color(Color(watchHex: 0x3B82F6, alpha: 0.25)))
         ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 6, y: pt.y - 6, width: 12, height: 12)), with: .color(.white))
@@ -488,6 +544,44 @@ struct WatchMapView: View {
     }
 
     // MARK: - Viewport, Zoom, Pan & Tile Helpers
+
+    private var viewportKeyPrefix: String {
+        let mid = viewModel.mapState.mapId.isEmpty ? "default_osm" : viewModel.mapState.mapId
+        return "amm_watch_vp_\(mid)_"
+    }
+
+    private func persistViewport() {
+        let d = UserDefaults.standard
+        let p = viewportKeyPrefix
+        d.set(true, forKey: p + "saved")
+        d.set(pdfZoom, forKey: p + "pdfZoom")
+        d.set(Double(pdfPanX), forKey: p + "pdfPanX")
+        d.set(Double(pdfPanY), forKey: p + "pdfPanY")
+        d.set(osmCenterLat, forKey: p + "osmLat")
+        d.set(osmCenterLon, forKey: p + "osmLon")
+        d.set(osmZoom, forKey: p + "osmZoom")
+    }
+
+    private func restoreViewportIfSaved() -> Bool {
+        let d = UserDefaults.standard
+        let p = viewportKeyPrefix
+        guard d.bool(forKey: p + "saved") else { return false }
+        let savedPdfZ = d.double(forKey: p + "pdfZoom")
+        if savedPdfZ >= pdfMinZoom && savedPdfZ <= pdfMaxZoom {
+            pdfZoom = savedPdfZ
+            pdfPanX = CGFloat(d.double(forKey: p + "pdfPanX"))
+            pdfPanY = CGFloat(d.double(forKey: p + "pdfPanY"))
+        }
+        let savedOsmZ = d.double(forKey: p + "osmZoom")
+        let savedLat = d.double(forKey: p + "osmLat")
+        let savedLon = d.double(forKey: p + "osmLon")
+        if savedOsmZ >= osmMinZoom && savedOsmZ <= osmMaxZoom && abs(savedLat) <= 85 && abs(savedLon) <= 180 {
+            osmZoom = savedOsmZ
+            osmCenterLat = savedLat
+            osmCenterLon = savedLon
+        }
+        return true
+    }
 
     private func initializeViewport() {
         selectedPoint = viewModel.focusedMapPoint
@@ -503,6 +597,8 @@ struct WatchMapView: View {
                 let drawnH = img.size.height * baseScale * targetZ
                 clampAndSetPdfPan(rawX: (0.5 - norm.x) * drawnW, rawY: (0.5 - norm.y) * drawnH)
             }
+        } else if restoreViewportIfSaved() {
+            // Instantly restored last zoom scale & position!
         } else if let gps = viewModel.gpsFix {
             osmCenterLat = gps.latitude
             osmCenterLon = gps.longitude
@@ -541,6 +637,7 @@ struct WatchMapView: View {
         } else {
             osmZoom = osmMinZoom + (osmMaxZoom - osmMinZoom) * clamped
         }
+        persistViewport()
     }
 
     private func applyZoomFactor(_ factor: Double) {
@@ -556,6 +653,7 @@ struct WatchMapView: View {
             osmZoom = max(osmMinZoom, min(osmMaxZoom, osmZoom + dz))
         }
         syncCrownToCurrentMode()
+        persistViewport()
     }
 
     private func applyPan(dx: CGFloat, dy: CGFloat) {
@@ -583,6 +681,7 @@ struct WatchMapView: View {
     }
 
     private func fitFullMap() {
+        isFollowingGps = false
         if useGeoPdf {
             pdfZoom = 1.0
             pdfPanX = 0
@@ -614,20 +713,21 @@ struct WatchMapView: View {
             }
         }
         syncCrownToCurrentMode()
+        persistViewport()
         viewModel.showBanner("Tampilan seluruh peta")
     }
 
     /// Centers map on live Watch GPS while PRESERVING the user's chosen zoom scale!
-    private func centerOnGpsPreservingZoom() {
+    private func centerOnGpsPreservingZoom(silent: Bool = false) {
         guard let gps = viewModel.gpsFix else {
-            viewModel.showBanner("Menunggu GPS jam...")
+            if !silent { viewModel.showBanner("Menunggu GPS jam...") }
             return
         }
         if useGeoPdf {
             guard let aff = viewModel.mapState.geoPdfAffine,
                   let gp = aff.geoToPage(lat: gps.latitude, lon: gps.longitude),
                   let img = viewModel.mapImage?.image else {
-                viewModel.showBanner("GPS di luar area peta PDF")
+                if !silent { viewModel.showBanner("GPS di luar area peta PDF") }
                 return
             }
             let baseScale = min(canvasSize.width / max(1, img.size.width), canvasSize.height / max(1, img.size.height))
@@ -639,6 +739,7 @@ struct WatchMapView: View {
             osmCenterLat = gps.latitude
             osmCenterLon = gps.longitude
         }
+        persistViewport()
     }
 
     private func dropPinAtCenter() {

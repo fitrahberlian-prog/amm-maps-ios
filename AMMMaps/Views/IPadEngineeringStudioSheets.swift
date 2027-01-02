@@ -388,7 +388,7 @@ struct CutFillVolumeSheet: View {
             let boldAttr: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 12), .foregroundColor: UIColor.black]
 
             "BERITA ACARA PERHITUNGAN VOLUME EOM (CUT & FILL)".draw(at: CGPoint(x: 40, y: 40), withAttributes: titleAttr)
-            "PT Antareja Mahada Makmur (PT AMM) • AMM Maps iPad v6.0".draw(at: CGPoint(x: 40, y: 64), withAttributes: subAttr)
+            "PT Antareja Mahada Makmur (PT AMM) • AMM Maps iPad v7.0".draw(at: CGPoint(x: 40, y: 64), withAttributes: subAttr)
             "Tanggal Cetak: \(nowStr)".draw(at: CGPoint(x: 40, y: 82), withAttributes: subAttr)
             "Surface Awal (Before): \(baseName)".draw(at: CGPoint(x: 40, y: 108), withAttributes: boldAttr)
             "Surface Akhir (After): \(compareName)".draw(at: CGPoint(x: 40, y: 126), withAttributes: boldAttr)

@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>6.3.0</string>
+	<string>7.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>630</string>
+	<string>700</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
@@ -28,6 +28,7 @@
 	<array>
 		<string>location</string>
 		<string>audio</string>
+		<string>bluetooth-central</string>
 	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
@@ -70,6 +71,12 @@
 	<string>AMM Maps membutuhkan akses GPS untuk posisi lapangan, koordinat UTM, radius tidak aman, dan Stakeout XY.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>AMM Maps membutuhkan akses GPS latar belakang agar panduan Stakeout, peringatan Zona Tidak Aman, dan Dynamic Island tetap berjalan saat layar terkunci.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>AMM Maps membutuhkan akses Bluetooth untuk mencari dan menghubungkan receiver RTK GNSS Stonex / eksternal.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>AMM Maps membutuhkan akses Bluetooth untuk menerima data posisi NMEA &amp; Nivo IMU dari receiver RTK GNSS.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>AMM Maps menggunakan jaringan lokal untuk menghubungkan receiver RTK GNSS Stonex melalui TCP / Wi-Fi.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>AMM Maps membutuhkan akses kamera untuk foto lapangan, AR Stakeout, dan LiDAR 3D Scanner.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -77,7 +84,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>AMM Maps menyimpan foto lapangan ke galeri foto perangkat.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>AMM Maps menggunakan sensor orientasi dan barometer untuk kompas, Bullseye Stakeout, dan elevasi.</string>
+	<string>AMM Maps menggunakan sensor orientasi dan barometer untuk kompas, Nivo Bulat RTK, Bullseye Stakeout, dan elevasi.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

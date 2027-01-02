@@ -464,7 +464,7 @@ final class WatchOsmTileStore {
         }
 
         var req = URLRequest(url: url, timeoutInterval: 10)
-        req.setValue("AMMMapsWatch/6.2 (PT Antareja Mahada Makmur)", forHTTPHeaderField: "User-Agent")
+        req.setValue("AMMMapsWatch/7.0 (PT Antareja Mahada Makmur)", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
             guard let self else { return }
             if let http = resp as? HTTPURLResponse, http.statusCode == 200,

@@ -1,3 +1,4 @@
+import CoreMotion
 import SwiftUI
 
 // MARK: - 1. Theme Mode Picker Sheet (Auto System / Manual Light / Manual Dark)
@@ -398,27 +399,40 @@ private struct FigureEightCanvas: View {
     }
 }
 
-// MARK: - 5. Location Source Picker Sheet (iOS: External RTK GNSS shows Red Android-Only Popup)
+// MARK: - 5. Location Source Picker Sheet (iOS v7.0.0: Internal GPS + Full Stonex Bluetooth/TCP RTK GNSS)
 
 struct LocationSourcePickerSheet: View {
     let isDark: Bool
+    @ObservedObject var locationManager: LocationElevationManager
     @Environment(\.dismiss) private var dismiss
-    @State private var showRedAndroidOnlyPopup = false
+    @State private var showRtkClientSheet = false
+
+    private var currentMode: GpsLocationSourceMode {
+        locationManager.state.sourceMode
+    }
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                VStack(spacing: 12) {
-                    gpsPhoneCard
-                    externalRtkCard
-                    Spacer()
-                }
-                .padding(18)
+            VStack(spacing: 12) {
+                gpsPhoneCard
+                externalRtkCard
 
-                if showRedAndroidOnlyPopup {
-                    redAndroidOnlyPopupOverlay
+                if currentMode.isExternalRtk {
+                    Button {
+                        showRtkClientSheet = true
+                    } label: {
+                        Label("Konfigurasi RTK Stonex (Bluetooth / Antena)", systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(hex: 0x059669))
                 }
+
+                Spacer()
             }
+            .padding(18)
             .navigationTitle("Sumber Lokasi & Elevasi")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -426,11 +440,16 @@ struct LocationSourcePickerSheet: View {
                     Button("Tutup") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showRtkClientSheet) {
+                RtkGnssClientSheet(locationManager: locationManager, isDark: isDark)
+            }
         }
     }
 
     private var gpsPhoneCard: some View {
-        Button {
+        let selected = currentMode == .phoneGps
+        return Button {
+            locationManager.setLocationSourceMode(.phoneGps)
             dismiss()
         } label: {
             HStack(spacing: 12) {
@@ -445,21 +464,21 @@ struct LocationSourcePickerSheet: View {
                     Text("GPS HP (Internal)")
                         .font(.subheadline.weight(.bold))
                         .foregroundColor(AMMTheme.onSurface(isDark: isDark))
-                    Text("Lokasi GPS iPhone + elevasi terkalibrasi barometer internal")
+                    Text("Lokasi GPS perangkat + elevasi barometer internal")
                         .font(.caption2)
                         .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
                 }
                 Spacer()
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(AMMTheme.accent(isDark: isDark))
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(selected ? AMMTheme.accent(isDark: isDark) : AMMTheme.onSurfaceVariant(isDark: isDark).opacity(0.6))
             }
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(AMMTheme.accent(isDark: isDark).opacity(0.14))
+                    .fill(selected ? AMMTheme.accent(isDark: isDark).opacity(0.14) : AMMTheme.surface(isDark: isDark))
                     .overlay(
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .stroke(AMMTheme.accent(isDark: isDark), lineWidth: 1.3)
+                            .stroke(selected ? AMMTheme.accent(isDark: isDark) : AMMTheme.outline(isDark: isDark).opacity(0.45), lineWidth: selected ? 1.4 : 1.0)
                     )
             )
         }
@@ -467,103 +486,633 @@ struct LocationSourcePickerSheet: View {
     }
 
     private var externalRtkCard: some View {
-        Button {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                showRedAndroidOnlyPopup = true
-            }
+        let selected = currentMode == .externalRtkBluetooth
+        return Button {
+            locationManager.setLocationSourceMode(.externalRtkBluetooth)
+            showRtkClientSheet = true
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(Color(hex: 0xEF4444))
+                    .foregroundColor(.white)
                     .frame(width: 40, height: 40)
-                    .background(Color(hex: 0xEF4444).opacity(0.14))
+                    .background(Color(hex: 0x059669))
                     .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Alat Eksternal (RTK GNSS)")
+                    Text("RTK GNSS Stonex (Bluetooth / NTRIP)")
                         .font(.subheadline.weight(.bold))
                         .foregroundColor(AMMTheme.onSurface(isDark: isDark))
-                    Text("Lokasi, koordinat & elevasi dari RTK GNSS via Mock Location")
+                    Text("Bluetooth RTK, NTRIP CORS / Radio UHF, Tinggi Antena & Nivo Bulat")
                         .font(.caption2)
                         .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark))
                 }
                 Spacer()
-                Image(systemName: "circle")
-                    .foregroundColor(AMMTheme.onSurfaceVariant(isDark: isDark).opacity(0.6))
+                Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right")
+                    .foregroundColor(selected ? Color(hex: 0x059669) : AMMTheme.onSurfaceVariant(isDark: isDark).opacity(0.6))
             }
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(AMMTheme.surface(isDark: isDark))
+                    .fill(selected ? Color(hex: 0x059669).opacity(0.14) : AMMTheme.surface(isDark: isDark))
                     .overlay(
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .stroke(AMMTheme.outline(isDark: isDark).opacity(0.45), lineWidth: 1.1)
+                            .stroke(selected ? Color(hex: 0x059669) : AMMTheme.outline(isDark: isDark).opacity(0.45), lineWidth: selected ? 1.4 : 1.0)
                     )
             )
         }
         .buttonStyle(.plain)
     }
+}
 
-    private var redAndroidOnlyPopupOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.55)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation { showRedAndroidOnlyPopup = false }
+// MARK: - 6. iPhone/iPad Stonex RTK GNSS Bluetooth + NTRIP + Radio Base + Antenna Height Sheet
+
+struct RtkGnssClientSheet: View {
+    @ObservedObject var locationManager: LocationElevationManager
+    @ObservedObject private var rtk: IosRtkGnssClient
+    let isDark: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var correctionMode: RtkCorrectionMode
+    @State private var transport: String
+    @State private var profileName: String
+    @State private var host: String
+    @State private var portText: String
+    @State private var ntripVersion: String
+    @State private var mountpoint: String
+    @State private var username: String
+    @State private var password: String
+    @State private var ggaDelayText: String
+    @State private var poleHeightText: String
+    @State private var tcpHost: String
+    @State private var tcpPortText: String
+    @State private var selectedBtId: String
+    @State private var selectedBtName: String
+
+    @State private var mountpoints: [String] = []
+    @State private var loadingMounts = false
+    @State private var mountMessage: String? = nil
+
+    init(locationManager: LocationElevationManager, isDark: Bool) {
+        self.locationManager = locationManager
+        self._rtk = ObservedObject(wrappedValue: locationManager.rtkClient)
+        self.isDark = isDark
+        let c = locationManager.rtkClient.config
+        _correctionMode = State(initialValue: c.correctionMode)
+        _transport = State(initialValue: c.roverTransport)
+        _profileName = State(initialValue: c.profileName)
+        _host = State(initialValue: c.host)
+        _portText = State(initialValue: "\(c.port)")
+        _ntripVersion = State(initialValue: c.ntripVersion)
+        _mountpoint = State(initialValue: c.mountpoint)
+        _username = State(initialValue: c.username)
+        _password = State(initialValue: c.password)
+        _ggaDelayText = State(initialValue: "\(c.ggaIntervalSec)")
+        _poleHeightText = State(initialValue: String(format: "%.2f", c.poleHeightMeters))
+        _tcpHost = State(initialValue: c.roverTcpHost)
+        _tcpPortText = State(initialValue: "\(c.roverTcpPort)")
+        _selectedBtId = State(initialValue: c.bluetoothDeviceId)
+        _selectedBtName = State(initialValue: c.bluetoothDeviceName)
+    }
+
+    private var parsedPoleHeight: Double {
+        let cleaned = poleHeightText.replacingOccurrences(of: ",", with: ".")
+        return min(max(Double(cleaned) ?? 2.0, 0.0), 10.0)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                // Live RTK Status Banner
+                Section {
+                    let st = rtk.status
+                    let fix = st.latestFix
+                    let col = fix.map { Color(hex: $0.fixQuality.colorHex) } ?? Color(hex: 0x475569)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(fix?.fixQuality.shortBadge ?? (st.isConnected ? "TERHUBUNG" : "OFFLINE"))
+                                .font(.subheadline.weight(.heavy))
+                                .foregroundColor(col)
+                            Spacer()
+                            Text(st.isNtripStreaming ? "RTCM \(st.rtcmBytesReceived / 1024) KB" : st.statusText)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
+                        if let fix {
+                            let hrmsTxt = fix.hrmsMeters.map { $0 < 1.0 ? String(format: "%.1f cm", $0 * 100.0) : String(format: "%.2f m", $0) } ?? "-"
+                            let ageTxt = fix.diffAgeSeconds.map { String(format: " • Age %.1fs", $0) } ?? ""
+                            let altTxt = fix.altitudeMeters.map { String(format: " • Elev %.3f m", $0) } ?? ""
+                            Text("Sat: \(fix.satellites) • HRMS: \(hrmsTxt)\(ageTxt)\(altTxt)")
+                                .font(.caption2.monospaced())
+                                .foregroundColor(.primary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    Toggle(isOn: Binding(
+                        get: { rtk.rtkVoiceEnabled },
+                        set: { rtk.setRtkVoiceEnabled($0) }
+                    )) {
+                        Label("Suara Status RTK (Fix/Float/Single)", systemImage: "speaker.wave.2.fill")
+                            .font(.subheadline)
+                    }
+                } header: {
+                    Text("Status RTK GNSS")
                 }
 
-            VStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.20))
-                        .frame(width: 58, height: 58)
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundColor(.white)
+                // Antenna / Pole Height Adjustment (Live Editable!)
+                Section {
+                    HStack(spacing: 8) {
+                        Button {
+                            adjustPoleHeight(by: -0.10)
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.title3)
+                                .foregroundColor(Color(hex: 0x0284C7))
+                        }
+                        .buttonStyle(.plain)
+
+                        TextField("2.00", text: $poleHeightText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.center)
+                            .font(.headline.monospaced())
+                            .onChange(of: poleHeightText) { _ in
+                                rtk.updatePoleHeightLive(parsedPoleHeight)
+                            }
+
+                        Text("m")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundColor(.secondary)
+
+                        Button {
+                            adjustPoleHeight(by: 0.10)
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
+                                .foregroundColor(Color(hex: 0x0284C7))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 8) {
+                        ForEach([1.80, 2.00, 2.20], id: \.self) { preset in
+                            Button {
+                                poleHeightText = String(format: "%.2f", preset)
+                                rtk.updatePoleHeightLive(preset)
+                            } label: {
+                                Text(String(format: "%.2f m", preset))
+                                    .font(.caption.weight(.bold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(abs(parsedPoleHeight - preset) < 0.01 ? Color(hex: 0x059669) : Color.secondary.opacity(0.16))
+                                    .foregroundColor(abs(parsedPoleHeight - preset) < 0.01 ? .white : .primary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } header: {
+                    Text("Tinggi Antena / Pole RTK")
+                } footer: {
+                    Text("Elevasi tanah otomatis dikurangi tinggi antena ini secara real-time.")
                 }
 
-                Text("Hanya Mendukung di Android")
-                    .font(.headline.weight(.heavy))
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
+                // Correction Source Mode
+                Section {
+                    Picker("Sumber Koreksi", selection: $correctionMode) {
+                        Text("Radio Base (UHF)").tag(RtkCorrectionMode.radioBaseUhf)
+                        Text("NTRIP (Internet)").tag(RtkCorrectionMode.ntripInternet)
+                    }
+                    .pickerStyle(.segmented)
 
-                Text("Fitur lokasi dari alat eksternal (RTK GNSS / Mock Location) hanya mendukung di AMM Maps versi Android.")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(.white.opacity(0.95))
-                    .multilineTextAlignment(.center)
-
-                Button {
-                    withAnimation { showRedAndroidOnlyPopup = false }
-                } label: {
-                    Text("Mengerti")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundColor(Color(hex: 0xB91C1C))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    if correctionMode == .radioBaseUhf {
+                        Text("Mode Offline (Tanpa Internet): Rover menerima koreksi Radio UHF dari Base terpasang, lalu mengirim koordinat & elevasi FIX/FLOAT/SINGLE ke iPhone via Bluetooth/TCP.")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                } header: {
+                    Text("Sumber Koreksi RTK")
                 }
-                .padding(.top, 4)
+
+                // Rover Transport: Bluetooth BLE vs TCP/Wi-Fi
+                Section {
+                    Picker("Koneksi Rover", selection: $transport) {
+                        Text("Bluetooth RTK").tag("BLUETOOTH")
+                        Text("TCP / Wi-Fi").tag("TCP")
+                    }
+                    .pickerStyle(.segmented)
+
+                    if transport == "BLUETOOTH" {
+                        HStack {
+                            Button {
+                                if rtk.isScanningBluetooth {
+                                    rtk.stopBluetoothScan()
+                                } else {
+                                    rtk.startBluetoothScan()
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if rtk.isScanningBluetooth {
+                                        ProgressView().controlSize(.small)
+                                        Text("Stop Cari")
+                                    } else {
+                                        Image(systemName: "dot.radiowaves.left.and.right")
+                                        Text("Cari Perangkat RTK")
+                                    }
+                                }
+                                .font(.subheadline.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(rtk.isScanningBluetooth ? Color(hex: 0xD97706) : Color(hex: 0x0284C7))
+                        }
+
+                        Text(rtk.bluetoothStateMessage)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+
+                        if !selectedBtId.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundColor(Color(hex: 0x059669))
+                                Text("Dipilih: \(selectedBtName.isEmpty ? "Perangkat RTK" : selectedBtName)")
+                                    .font(.caption.weight(.bold))
+                            }
+                        }
+
+                        ForEach(rtk.discoveredDevices) { dev in
+                            let isPicked = selectedBtId == dev.id.uuidString
+                            Button {
+                                selectedBtId = dev.id.uuidString
+                                selectedBtName = dev.name
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 5) {
+                                            Text(dev.name)
+                                                .font(.subheadline.weight(isPicked || dev.isLikelyGnss ? .bold : .regular))
+                                                .foregroundColor(.primary)
+                                            if dev.isLikelyGnss {
+                                                Text("RTK")
+                                                    .font(.system(size: 10, weight: .heavy))
+                                                    .foregroundColor(.white)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(Color(hex: 0x059669))
+                                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            }
+                                        }
+                                        Text("Sinyal: \(dev.rssi) dBm")
+                                            .font(.caption2.monospaced())
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    if isPicked {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundColor(Color(hex: 0x059669))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        TextField("IP Rover (misal 192.168.4.1)", text: $tcpHost)
+                            .keyboardType(.URL)
+                            .autocorrectionDisabled()
+                        TextField("Port TCP (misal 9000)", text: $tcpPortText)
+                            .keyboardType(.numberPad)
+                    }
+                } header: {
+                    Text("Koneksi Rover Stonex / GNSS")
+                }
+
+                // NTRIP Server Configuration (only when NTRIP Internet is selected)
+                if correctionMode == .ntripInternet {
+                    Section {
+                        TextField("Nama Server", text: $profileName)
+                        HStack {
+                            TextField("IP / Host", text: $host)
+                                .autocorrectionDisabled()
+                            TextField("Port", text: $portText)
+                                .keyboardType(.numberPad)
+                                .frame(width: 72)
+                        }
+                        Picker("Versi NTRIP", selection: $ntripVersion) {
+                            Text("NTRIP v2.0").tag("2.0")
+                            Text("NTRIP v1.0").tag("1.0")
+                        }
+                        .pickerStyle(.segmented)
+
+                        HStack {
+                            TextField("User", text: $username)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            SecureField("Password", text: $password)
+                        }
+                        TextField("Mountpoint", text: $mountpoint)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        HStack {
+                            Text("Interval GGA (dtk)")
+                            Spacer()
+                            TextField("5", text: $ggaDelayText)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 60)
+                        }
+
+                        Button {
+                            fetchMounts()
+                        } label: {
+                            HStack {
+                                if loadingMounts { ProgressView().controlSize(.small) }
+                                else { Image(systemName: "arrow.clockwise") }
+                                Text("Ambil Daftar Mountpoint")
+                            }
+                        }
+                        .disabled(loadingMounts || host.isEmpty)
+
+                        if let msg = mountMessage {
+                            Text(msg).font(.caption2).foregroundColor(.secondary)
+                        }
+                        if !mountpoints.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(mountpoints.prefix(14), id: \.self) { mp in
+                                        Button {
+                                            mountpoint = mp
+                                        } label: {
+                                            Text(mp)
+                                                .font(.caption2.weight(.bold))
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 5)
+                                                .background(mountpoint.caseInsensitiveCompare(mp) == .orderedSame ? Color(hex: 0x059669) : Color.secondary.opacity(0.18))
+                                                .foregroundColor(mountpoint.caseInsensitiveCompare(mp) == .orderedSame ? .white : .primary)
+                                                .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Server NTRIP (CORS)")
+                    }
+                }
+
+                // Connect / Disconnect Action
+                Section {
+                    if rtk.status.isConnected {
+                        Button(role: .destructive) {
+                            rtk.disconnect()
+                        } label: {
+                            Label("Putuskan Koneksi RTK", systemImage: "xmark.circle.fill")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                        }
+                    } else {
+                        let canConnect = (transport == "BLUETOOTH" && !selectedBtId.isEmpty) || (transport == "TCP" && !tcpHost.isEmpty)
+                        Button {
+                            let cfg = RtkNtripConfig(
+                                correctionMode: correctionMode,
+                                profileName: profileName.trimmingCharacters(in: .whitespaces).isEmpty ? "IDN: PTVI (MIND ID)" : profileName,
+                                host: host.trimmingCharacters(in: .whitespaces),
+                                port: Int(portText) ?? 2001,
+                                ntripVersion: ntripVersion,
+                                mountpoint: mountpoint.trimmingCharacters(in: .whitespaces),
+                                username: username.trimmingCharacters(in: .whitespaces),
+                                password: password,
+                                ggaIntervalSec: min(max(Int(ggaDelayText) ?? 5, 1), 30),
+                                poleHeightMeters: parsedPoleHeight,
+                                roverTransport: transport,
+                                roverTcpHost: tcpHost.trimmingCharacters(in: .whitespaces),
+                                roverTcpPort: Int(tcpPortText) ?? 9000,
+                                bluetoothDeviceId: selectedBtId,
+                                bluetoothDeviceName: selectedBtName
+                            )
+                            locationManager.setLocationSourceMode(.externalRtkBluetooth)
+                            rtk.connect(with: cfg)
+                        } label: {
+                            Label(
+                                transport == "BLUETOOTH" && selectedBtId.isEmpty
+                                    ? "Pilih Perangkat Bluetooth Dulu"
+                                    : (correctionMode == .radioBaseUhf ? "Hubungkan Radio RTK" : "Hubungkan RTK GNSS"),
+                                systemImage: "antenna.radiowaves.left.and.right"
+                            )
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .disabled(!canConnect)
+                    }
+                }
             }
-            .padding(20)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: 0xDC2626), Color(hex: 0x991B1B)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .stroke(Color(hex: 0xFCA5A5).opacity(0.65), lineWidth: 1.5)
-                    )
-                    .shadow(color: Color(hex: 0x991B1B).opacity(0.55), radius: 18, x: 0, y: 8)
+            .navigationTitle("Klien RTK Stonex")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tutup") {
+                        rtk.stopBluetoothScan()
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                if transport == "BLUETOOTH" && rtk.discoveredDevices.isEmpty {
+                    rtk.startBluetoothScan()
+                }
+            }
+            .onDisappear {
+                rtk.stopBluetoothScan()
+            }
+        }
+    }
+
+    private func adjustPoleHeight(by delta: Double) {
+        let next = min(max(parsedPoleHeight + delta, 0.0), 10.0)
+        poleHeightText = String(format: "%.2f", next)
+        rtk.updatePoleHeightLive(next)
+    }
+
+    private func fetchMounts() {
+        loadingMounts = true
+        mountMessage = nil
+        Task {
+            let res = await rtk.fetchMountpoints(
+                host: host,
+                port: Int(portText) ?? 2001,
+                username: username,
+                password: password,
+                ntripVersion: ntripVersion
             )
-            .padding(.horizontal, 24)
-            .transition(.scale(scale: 0.9).combined(with: .opacity))
+            await MainActor.run {
+                loadingMounts = false
+                switch res {
+                case .success(let list):
+                    mountpoints = list
+                    mountMessage = list.isEmpty ? "Tidak ada mountpoint" : "\(list.count) mountpoint tersedia"
+                case .failure(let err):
+                    mountMessage = "Gagal: \(err.localizedDescription)"
+                }
+            }
         }
     }
 }
+
+// MARK: - 7. Electronic Bullseye Level / Nivo Bulat (Blue-Eye) for RTK GNSS
+
+final class PhoneTiltSensorModel: ObservableObject {
+    @Published var rollDeg: Double = 0
+    @Published var pitchDeg: Double = 0
+    private let motionManager = CMMotionManager()
+
+    func start() {
+        guard motionManager.isDeviceMotionAvailable, !motionManager.isDeviceMotionActive else { return }
+        motionManager.deviceMotionUpdateInterval = 0.05
+        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let self, let g = motion?.gravity else { return }
+            let r = atan2(g.x, -g.z) * 180.0 / .pi
+            let p = atan2(g.y, hypot(g.x, g.z)) * 180.0 / .pi
+            self.rollDeg = self.rollDeg * 0.7 + min(45, max(-45, r)) * 0.3
+            self.pitchDeg = self.pitchDeg * 0.7 + min(45, max(-45, p)) * 0.3
+        }
+    }
+
+    func stop() {
+        if motionManager.isDeviceMotionActive {
+            motionManager.stopDeviceMotionUpdates()
+        }
+    }
+}
+
+struct RtkNivoBulatView: View {
+    let rtkTilt: RtkTiltData?
+    @StateObject private var phoneSensor = PhoneTiltSensorModel()
+    @State private var zeroRoll: Double = 0
+    @State private var zeroPitch: Double = 0
+    @State private var isCompact: Bool = false
+
+    private var useRtkImu: Bool {
+        guard let t = rtkTilt else { return false }
+        return t.isFromRtkImu && Date().timeIntervalSince(t.timestamp) < 6.0
+    }
+
+    private var rollDeg: Double {
+        useRtkImu ? (rtkTilt?.rollDeg ?? 0) : (phoneSensor.rollDeg - zeroRoll)
+    }
+
+    private var pitchDeg: Double {
+        useRtkImu ? (rtkTilt?.pitchDeg ?? 0) : (phoneSensor.pitchDeg - zeroPitch)
+    }
+
+    private var totalTilt: Double {
+        useRtkImu ? (rtkTilt?.tiltDeg ?? 0) : hypot(rollDeg, pitchDeg)
+    }
+
+    private var levelColor: Color {
+        if totalTilt <= 1.5 { return Color(hex: 0x22C55E) }
+        if totalTilt <= 5.0 { return Color(hex: 0xF59E0B) }
+        return Color(hex: 0xEF4444)
+    }
+
+    var body: some View {
+        Group {
+            if isCompact {
+                HStack(spacing: 5) {
+                    Circle().fill(levelColor).frame(width: 9, height: 9)
+                    Text(String(format: "Nivo %.1f°", totalTilt))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+            } else {
+                VStack(spacing: 4) {
+                    Text(useRtkImu ? "NIVO RTK IMU" : "NIVO RTK")
+                        .font(.system(size: 8.5, weight: .heavy))
+                        .foregroundColor(useRtkImu ? Color(hex: 0x34D399) : Color(hex: 0x38BDF8))
+
+                    Canvas { ctx, size in
+                        let cx = size.width / 2
+                        let cy = size.height / 2
+                        let maxR = min(cx, cy) - 2
+                        let center = CGPoint(x: cx, y: cy)
+
+                        let bgCircle = Path(ellipseIn: CGRect(x: cx - maxR, y: cy - maxR, width: maxR * 2, height: maxR * 2))
+                        ctx.fill(bgCircle, with: .radialGradient(
+                            Gradient(colors: [Color(hex: 0x1E3A5F), Color(hex: 0x0A192F)]),
+                            center: center, startRadius: 0, endRadius: maxR
+                        ))
+                        ctx.stroke(bgCircle, with: .color(Color(hex: 0x64748B)), lineWidth: 1.8)
+
+                        let r5 = maxR * 0.62
+                        ctx.stroke(Path(ellipseIn: CGRect(x: cx - r5, y: cy - r5, width: r5 * 2, height: r5 * 2)),
+                                   with: .color(.white.opacity(0.35)), lineWidth: 1.0)
+
+                        let r15 = maxR * 0.28
+                        ctx.stroke(Path(ellipseIn: CGRect(x: cx - r15, y: cy - r15, width: r15 * 2, height: r15 * 2)),
+                                   with: .color(levelColor.opacity(0.88)), lineWidth: 1.5)
+
+                        var cross = Path()
+                        cross.move(to: CGPoint(x: cx - maxR, y: cy))
+                        cross.addLine(to: CGPoint(x: cx + maxR, y: cy))
+                        cross.move(to: CGPoint(x: cx, y: cy - maxR))
+                        cross.addLine(to: CGPoint(x: cx, y: cy + maxR))
+                        ctx.stroke(cross, with: .color(.white.opacity(0.28)), lineWidth: 0.9)
+
+                        let maxDeg = 12.0
+                        let dxN = min(1.0, max(-1.0, rollDeg / maxDeg))
+                        let dyN = min(1.0, max(-1.0, -pitchDeg / maxDeg))
+                        let mag = hypot(dxN, dyN)
+                        let s = mag > 1.0 ? 1.0 / mag : 1.0
+                        let travel = Double(maxR) * 0.72
+                        let bx = cx + CGFloat(dxN * s * travel)
+                        let by = cy + CGFloat(dyN * s * travel)
+                        let bR = maxR * 0.22
+                        let bPath = Path(ellipseIn: CGRect(x: bx - bR, y: by - bR, width: bR * 2, height: bR * 2))
+                        ctx.fill(bPath, with: .radialGradient(
+                            Gradient(colors: [.white, levelColor, levelColor.opacity(0.75)]),
+                            center: CGPoint(x: bx - bR * 0.25, y: by - bR * 0.25),
+                            startRadius: 0, endRadius: bR * 1.25
+                        ))
+                        ctx.stroke(bPath, with: .color(.white.opacity(0.85)), lineWidth: 1.1)
+                    }
+                    .frame(width: 62, height: 62)
+
+                    Text(String(format: "%.1f°%@", totalTilt, totalTilt <= 1.5 ? " ✓" : ""))
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(levelColor)
+
+                    if !useRtkImu {
+                        Button("Set Nol") {
+                            zeroRoll = phoneSensor.rollDeg
+                            zeroPitch = phoneSensor.pitchDeg
+                        }
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(Color(hex: 0xCBD5E1))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+            }
+        }
+        .background(Color(hex: 0x0B1220).opacity(0.88))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(levelColor.opacity(0.45), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+        .onTapGesture {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                isCompact.toggle()
+            }
+        }
+        .onAppear { phoneSensor.start() }
+        .onDisappear { phoneSensor.stop() }
+    }
+}
+

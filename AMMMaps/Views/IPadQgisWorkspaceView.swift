@@ -304,10 +304,15 @@ struct IPadQgisWorkspaceView: View {
                     .frame(maxWidth: 620)
                 }
 
-                HStack {
-                    if viewModel.gpsState.isCompassAvailable {
-                        CompassBadgeOverlay(gpsState: viewModel.gpsState) {
-                            showCompassSheet = true
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if viewModel.gpsState.isCompassAvailable {
+                            CompassBadgeOverlay(gpsState: viewModel.gpsState) {
+                                showCompassSheet = true
+                            }
+                        }
+                        if viewModel.gpsState.isExternalRtk {
+                            RtkNivoBulatView(rtkTilt: viewModel.gpsState.rtkTilt)
                         }
                     }
                     Spacer()
@@ -417,6 +422,7 @@ struct IPadQgisWorkspaceView: View {
                 mouseSnappingEnabled: viewModel.vertexSnappingEnabled,
                 pencilFreehandEnabled: viewModel.freehandSketchEnabled,
                 isTouchLocked: viewModel.isTouchLocked,
+                isFollowingGps: viewModel.isFollowingGps,
                 onCrosshairChanged: { geo in
                     viewModel.crosshairGeo = geo
                     viewModel.scheduleHandoffBroadcast()
@@ -461,6 +467,9 @@ struct IPadQgisWorkspaceView: View {
                 },
                 onPencilFreehandCompleted: { pts in
                     viewModel.completePencilFreehandStroke(pts)
+                },
+                onUserManualPan: {
+                    viewModel.isFollowingGps = false
                 }
             )
         } else {
@@ -488,6 +497,7 @@ struct IPadQgisWorkspaceView: View {
                 pencilFreehandEnabled: viewModel.freehandSketchEnabled,
                 showBingSatelliteUnderlay: viewModel.showBingSatelliteUnderlay,
                 isTouchLocked: viewModel.isTouchLocked,
+                isFollowingGps: viewModel.isFollowingGps,
                 onCrosshairChanged: { geo, pp in
                     viewModel.crosshairGeo = geo
                     latestCrosshairPagePoint = pp
@@ -536,6 +546,9 @@ struct IPadQgisWorkspaceView: View {
                 },
                 onPencilFreehandCompleted: { pts in
                     viewModel.completePencilFreehandStroke(pts)
+                },
+                onUserManualPan: {
+                    viewModel.isFollowingGps = false
                 }
             )
         }
@@ -589,11 +602,17 @@ struct IPadQgisWorkspaceView: View {
             }
             .help("Kunci Layar Mode Hujan")
             fabButton(
-                icon: viewModel.gpsState.hasFix ? "location.fill" : "location",
-                tint: viewModel.gpsState.hasFix ? Color(hex: 0x2563EB) : AMMTheme.onSurface(isDark: isDark)
+                icon: viewModel.isFollowingGps
+                    ? "location.north.line.fill"
+                    : (viewModel.gpsState.hasFix ? "location.fill" : "location"),
+                tint: viewModel.isFollowingGps
+                    ? .white
+                    : (viewModel.gpsState.hasFix ? Color(hex: 0x2563EB) : AMMTheme.onSurface(isDark: isDark)),
+                bgTint: viewModel.isFollowingGps ? Color(hex: 0x2563EB) : nil
             ) {
                 viewModel.focusOnGps()
             }
+            .help(viewModel.isFollowingGps ? "Mengikuti Lokasi GPS" : "Pusatkan ke Lokasi GPS")
             fabButton(icon: "plus", tint: AMMTheme.onSurface(isDark: isDark)) {
                 zoomCommand = MapZoomCommand(action: .zoomIn)
             }
@@ -2172,7 +2191,7 @@ private struct IPadQgisSheetsModifier: ViewModifier {
                 CompassAndCalibrationSheet(gpsState: viewModel.gpsState, isDark: isDark)
             }
             .sheet(isPresented: $showLocationSourceSheet) {
-                LocationSourcePickerSheet(isDark: isDark)
+                LocationSourcePickerSheet(isDark: isDark, locationManager: viewModel.locationManager)
             }
             .sheet(isPresented: $showHandoffSheet) {
                 ContinuityHandoffSheet(viewModel: viewModel, isDark: isDark) {

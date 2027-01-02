@@ -115,7 +115,10 @@ final class MapViewModel: ObservableObject {
         static let coordFormat = "amm_maps_coord_format"
         static let showMapLabels = "amm_maps_show_labels"
         static let autoWatermark = "amm_maps_auto_watermark"
+        static let lastOpenedMapId = "amm_maps_last_open_map_id"
     }
+
+    @Published var isFollowingGps: Bool = false
 
     init() {
         let defaults = UserDefaults.standard
@@ -149,6 +152,11 @@ final class MapViewModel: ObservableObject {
             .store(in: &cancellables)
 
         refreshMaps()
+        // Instant Resume: reopen last active map automatically on app relaunch
+        if let lastId = defaults.string(forKey: PrefKeys.lastOpenedMapId),
+           let lastMap = maps.first(where: { $0.id == lastId }) {
+            openMap(lastMap)
+        }
         startUnsafeRadiusRepeatingLoop()
         setupWatchConnectivitySync()
     }
@@ -239,8 +247,10 @@ final class MapViewModel: ObservableObject {
     }
 
     func openMap(_ map: PdfMapRecord) {
+        UserDefaults.standard.set(map.id, forKey: PrefKeys.lastOpenedMapId)
         repo.markMapOpened(map.id)
         activeMap = map
+        isFollowingGps = false
         toolMode = .normal
         measurePoints = []
         digitizeDraftVertices = []
@@ -259,7 +269,9 @@ final class MapViewModel: ObservableObject {
     }
 
     func closeActiveMap() {
+        UserDefaults.standard.removeObject(forKey: PrefKeys.lastOpenedMapId)
         activeMap = nil
+        isFollowingGps = false
         placemarks = []
         kmlLayers = []
         digitizedFeatures = []
@@ -277,7 +289,6 @@ final class MapViewModel: ObservableObject {
     }
 
     func loadActiveMapData(mapId: String) {
-        busyMessage = "Memuat layer peta..."
         Task.detached(priority: .userInitiated) { [repo] in
             let pms = repo.listPlacemarks(for: mapId)
             let layers = repo.loadLayers(for: mapId)
@@ -287,7 +298,6 @@ final class MapViewModel: ObservableObject {
                 self.placemarks = pms
                 self.kmlLayers = layers
                 self.digitizedFeatures = digitized
-                self.busyMessage = nil
                 self.scheduleHandoffBroadcast()
             }
         }
@@ -1067,12 +1077,14 @@ final class MapViewModel: ObservableObject {
     func focusOnGps() {
         locationManager.requestPermissionAndStart()
         guard let geo = gpsState.geoPoint else {
-            showToast("Menunggu sinyal GPS...")
+            isFollowingGps = true
+            showToast("Menunggu sinyal GPS (mode Ikuti aktif)...")
             return
         }
         guard let map = activeMap else { return }
         if map.isOsmMap {
             outOfBoundsGpsBanner = false
+            isFollowingGps = true
             osmJump = OsmJumpRequest(targetGeo: geo, targetZoom: nil)
             return
         }
@@ -1084,6 +1096,7 @@ final class MapViewModel: ObservableObject {
             return
         }
         outOfBoundsGpsBanner = false
+        isFollowingGps = true
         cameraJump = CameraJumpRequest(targetPagePoint: pagePt, targetZoom: nil)
     }
 

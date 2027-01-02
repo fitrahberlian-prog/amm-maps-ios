@@ -29,6 +29,7 @@ struct MapViewerView: View {
     @State private var showThemeSheet = false
     @State private var showCompassSheet = false
     @State private var showLocationSourceSheet = false
+    @State private var showRtkClientSheet = false
     @State private var showHandoffSheet = false
     @State private var showHandoffImportPicker = false
     @State private var showArStakeout = false
@@ -63,6 +64,7 @@ struct MapViewerView: View {
                     showLabels: viewModel.showMapLabels,
                     hazardZones: viewModel.hazardZones,
                     isTouchLocked: viewModel.isTouchLocked,
+                    isFollowingGps: viewModel.isFollowingGps,
                     onCrosshairChanged: { geo in
                         viewModel.crosshairGeo = geo
                         viewModel.scheduleHandoffBroadcast()
@@ -94,6 +96,9 @@ struct MapViewerView: View {
                     },
                     onMetersPerPointChanged: { mpp in
                         liveMetersPerPoint = mpp
+                    },
+                    onUserManualPan: {
+                        viewModel.isFollowingGps = false
                     }
                 )
                 .ignoresSafeArea()
@@ -118,6 +123,7 @@ struct MapViewerView: View {
                     hazardZones: viewModel.hazardZones,
                     showBingSatelliteUnderlay: viewModel.showBingSatelliteUnderlay,
                     isTouchLocked: viewModel.isTouchLocked,
+                    isFollowingGps: viewModel.isFollowingGps,
                     onCrosshairChanged: { geo, pp in
                         viewModel.crosshairGeo = geo
                         latestCrosshairPagePoint = pp
@@ -153,6 +159,9 @@ struct MapViewerView: View {
                     },
                     onMetersPerPointChanged: { mpp in
                         liveMetersPerPoint = mpp
+                    },
+                    onUserManualPan: {
+                        viewModel.isFollowingGps = false
                     }
                 )
                 .ignoresSafeArea()
@@ -245,6 +254,10 @@ struct MapViewerView: View {
                 onLocationSource: {
                     showMoreMenuSheet = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showLocationSourceSheet = true }
+                },
+                onRtkClient: {
+                    showMoreMenuSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showRtkClientSheet = true }
                 },
                 onHandoff: {
                     showMoreMenuSheet = false
@@ -477,8 +490,12 @@ struct MapViewerView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showLocationSourceSheet) {
-            LocationSourcePickerSheet(isDark: isDark)
-                .presentationDetents([.medium])
+            LocationSourcePickerSheet(isDark: isDark, locationManager: viewModel.locationManager)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showRtkClientSheet) {
+            RtkGnssClientSheet(locationManager: viewModel.locationManager, isDark: isDark)
+                .presentationDetents([.large])
         }
         .sheet(item: $viewModel.pendingExport) { payload in
             switch payload.destination {
@@ -636,21 +653,27 @@ struct MapViewerView: View {
                 }
 
                 HStack(spacing: 8) {
-                    // GPS Fix Badge (tappable to open Sumber Lokasi sheet)
+                    // GPS / RTK Fix Badge (tappable to open Sumber Lokasi / RTK sheet)
                     Button {
-                        showLocationSourceSheet = true
+                        if viewModel.gpsState.isExternalRtk {
+                            showRtkClientSheet = true
+                        } else {
+                            showLocationSourceSheet = true
+                        }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: viewModel.gpsState.hasFix ? "location.fill" : "location.slash")
+                            Image(systemName: viewModel.gpsState.isExternalRtk
+                                  ? "antenna.radiowaves.left.and.right"
+                                  : (viewModel.gpsState.hasFix ? "location.fill" : "location.slash"))
                                 .font(.system(size: 10))
-                                .foregroundColor(viewModel.gpsState.hasFix ? Color(hex: 0x4ADE80) : Color(hex: 0xFBBF24))
+                                .foregroundColor(gpsBadgeColor)
                             Text(gpsBadgeText)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundColor(.white.opacity(0.9))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.95))
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
-                        .background(Color.white.opacity(0.09))
+                        .background(viewModel.gpsState.isExternalRtk ? gpsBadgeColor.opacity(0.24) : Color.white.opacity(0.09))
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -740,11 +763,18 @@ struct MapViewerView: View {
                 )
             }
 
-            // Live Interactive Compass Badge
-            if viewModel.gpsState.isCompassAvailable {
-                HStack {
-                    CompassBadgeOverlay(gpsState: viewModel.gpsState) {
-                        showCompassSheet = true
+            // Live Interactive Compass Badge & RTK Electronic Nivo Bulat (Blue-Eye)
+            if viewModel.gpsState.isCompassAvailable || viewModel.gpsState.isExternalRtk {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if viewModel.gpsState.isCompassAvailable {
+                            CompassBadgeOverlay(gpsState: viewModel.gpsState) {
+                                showCompassSheet = true
+                            }
+                        }
+                        if viewModel.gpsState.isExternalRtk {
+                            RtkNivoBulatView(rtkTilt: viewModel.gpsState.rtkTilt)
+                        }
                     }
                     Spacer()
                 }
@@ -769,7 +799,29 @@ struct MapViewerView: View {
         return "Belum tergeoreferensi"
     }
 
+    private var gpsBadgeColor: Color {
+        if viewModel.gpsState.isExternalRtk {
+            if let q = viewModel.gpsState.rtkFixQuality {
+                return Color(hex: q.colorHex)
+            }
+            return Color(hex: 0xF59E0B)
+        }
+        return viewModel.gpsState.hasFix ? Color(hex: 0x4ADE80) : Color(hex: 0xFBBF24)
+    }
+
     private var gpsBadgeText: String {
+        if viewModel.gpsState.isExternalRtk {
+            if let q = viewModel.gpsState.rtkFixQuality {
+                if let hrms = viewModel.gpsState.hrmsMeters ?? viewModel.gpsState.accuracyMeters {
+                    if hrms < 1.0 {
+                        return String(format: "%@ ±%.1fcm", q.shortBadge, hrms * 100.0)
+                    }
+                    return String(format: "%@ ±%.2fm", q.shortBadge, hrms)
+                }
+                return q.shortBadge
+            }
+            return "RTK Standby"
+        }
         if viewModel.gpsState.hasFix {
             if let acc = viewModel.gpsState.accuracyMeters {
                 return String(format: "GPS ±%.0fm", acc)
@@ -816,11 +868,18 @@ struct MapViewerView: View {
             .accessibilityLabel("Kunci Layar Mode Hujan")
 
             mapFab(
-                icon: viewModel.gpsState.hasFix ? "location.fill" : "location",
-                tint: viewModel.gpsState.hasFix ? Color(hex: 0x2563EB) : AMMTheme.onSurface(isDark: isDark),
-                bg: isDark ? Color(hex: 0x1E293B) : .white,
+                icon: viewModel.isFollowingGps
+                    ? "location.north.line.fill"
+                    : (viewModel.gpsState.hasFix ? "location.fill" : "location"),
+                tint: viewModel.isFollowingGps
+                    ? .white
+                    : (viewModel.gpsState.hasFix ? Color(hex: 0x2563EB) : AMMTheme.onSurface(isDark: isDark)),
+                bg: viewModel.isFollowingGps
+                    ? Color(hex: 0x2563EB)
+                    : (isDark ? Color(hex: 0x1E293B) : .white),
                 action: { viewModel.focusOnGps() }
             )
+            .accessibilityLabel(viewModel.isFollowingGps ? "Mengikuti Lokasi GPS" : "Pusatkan ke Lokasi GPS")
 
             mapFab(
                 icon: "scope",
@@ -1308,6 +1367,7 @@ private struct MapMoreOptionsSheet: View {
     let currentBasemap: OsmBasemapStyle
     let onSelectBasemap: (OsmBasemapStyle) -> Void
     let onLocationSource: () -> Void
+    let onRtkClient: () -> Void
     let onHandoff: () -> Void
     let onArStakeout: () -> Void
     let onLidar: () -> Void
@@ -1326,7 +1386,10 @@ private struct MapMoreOptionsSheet: View {
             List {
                 Section("Navigasi & Lapangan") {
                     Button(action: onLocationSource) {
-                        Label("Sumber Lokasi", systemImage: "antenna.radiowaves.left.and.right")
+                        Label("Sumber Lokasi", systemImage: "location.circle")
+                    }
+                    Button(action: onRtkClient) {
+                        Label("Klien RTK Stonex (Bluetooth / NTRIP)", systemImage: "antenna.radiowaves.left.and.right")
                     }
                     Button(action: onHandoff) {
                         Label("Handoff (iPhone ↔ iPad)", systemImage: "ipad.and.iphone")

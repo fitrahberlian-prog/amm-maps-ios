@@ -34,6 +34,7 @@ struct InteractiveGeoPdfCanvasView: View {
     var pencilFreehandEnabled: Bool = false
     var showBingSatelliteUnderlay: Bool = false
     var isTouchLocked: Bool = false
+    var isFollowingGps: Bool = false
 
     let onCrosshairChanged: (GeoPoint?, PagePoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
@@ -49,6 +50,7 @@ struct InteractiveGeoPdfCanvasView: View {
     var snapCandidateProvider: ((GeoPoint) -> GeoPoint?)? = nil
     var onMouseSnapTapGeo: ((GeoPoint) -> Void)? = nil
     var onPencilFreehandCompleted: (([GeoPoint]) -> Void)? = nil
+    var onUserManualPan: (() -> Void)? = nil
 
     @ObservedObject private var bingTileManager = OsmTileManager.shared
 
@@ -141,22 +143,34 @@ struct InteractiveGeoPdfCanvasView: View {
             }
             .onAppear {
                 canvasSize = geo.size
+                restoreSavedViewport()
                 loadBasePdf()
                 emitMetersPerPoint(size: geo.size)
             }
             .onChange(of: geo.size) { newSize in
                 canvasSize = newSize
+                offset = clampOffset(offset, forScale: scale, in: newSize)
                 emitCrosshair(size: newSize)
                 emitMetersPerPoint(size: newSize)
             }
             .onChange(of: scale) { _ in
+                persistViewport()
                 emitMetersPerPoint(size: canvasSize)
             }
+            .onChange(of: offset) { _ in
+                persistViewport()
+            }
             .onChange(of: map.id) { _ in
-                scale = 1.0
-                offset = .zero
                 highResTile = nil
+                restoreSavedViewport()
                 loadBasePdf()
+            }
+            .onChange(of: gpsState.geoPoint) { newGeo in
+                guard isFollowingGps, let g = newGeo, map.transform.isGeoreferenced, canvasSize.width > 10 else { return }
+                if let pt = map.transform.geoToPage(lat: g.latitude, lon: g.longitude),
+                   pt.x >= -0.05 && pt.x <= 1.05 && pt.y >= -0.05 && pt.y <= 1.05 {
+                    followPagePointPreservingScale(pt)
+                }
             }
             .onChange(of: cameraJump) { req in
                 guard let req, canvasSize.width > 10 else { return }
@@ -560,13 +574,43 @@ struct InteractiveGeoPdfCanvasView: View {
             let rect = baseFittedRect(in: size)
             let pxRadius = min(max(CGFloat(normRadius) * rect.width * scale, 14), 160)
             let accPath = Path(ellipseIn: CGRect(x: pt.x - pxRadius, y: pt.y - pxRadius, width: pxRadius * 2, height: pxRadius * 2))
-            context.fill(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.18)))
-            context.stroke(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.55)), lineWidth: 1.2)
+            context.fill(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.16)))
+            context.stroke(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.48)), lineWidth: 1.2)
+        }
+        // Directional Compass Flashlight Beam (cahaya sorot mengikuti kompas)
+        if let heading = gpsState.bearing, heading.isFinite {
+            let beamR: CGFloat = 52
+            let halfSweep = 29.0
+            var cone = Path()
+            cone.move(to: pt)
+            cone.addArc(
+                center: pt,
+                radius: beamR,
+                startAngle: .degrees(heading - 90.0 - halfSweep),
+                endAngle: .degrees(heading - 90.0 + halfSweep),
+                clockwise: false
+            )
+            cone.closeSubpath()
+            context.fill(
+                cone,
+                with: .radialGradient(
+                    Gradient(colors: [
+                        Color(hex: 0x38BDF8, alpha: 0.72),
+                        Color(hex: 0x2563EB, alpha: 0.36),
+                        Color(hex: 0x2563EB, alpha: 0.0)
+                    ]),
+                    center: pt,
+                    startRadius: 2,
+                    endRadius: beamR
+                )
+            )
         }
         let outer = Path(ellipseIn: CGRect(x: pt.x - 10, y: pt.y - 10, width: 20, height: 20))
         context.fill(outer, with: .color(.white))
         let inner = Path(ellipseIn: CGRect(x: pt.x - 7, y: pt.y - 7, width: 14, height: 14))
         context.fill(inner, with: .color(Color(hex: 0x2563EB)))
+        let gleam = Path(ellipseIn: CGRect(x: pt.x - 4, y: pt.y - 4, width: 4.5, height: 4.5))
+        context.fill(gleam, with: .color(Color(hex: 0x93C5FD, alpha: 0.75)))
     }
 
     private func drawStakeoutOverlay(context: inout GraphicsContext, size: CGSize, target: StakeoutTarget) {
@@ -756,7 +800,10 @@ struct InteractiveGeoPdfCanvasView: View {
         DragGesture(minimumDistance: 2)
             .onChanged { value in
                 guard !isTouchLocked, draggingPlacemark == nil, !isPinching, pinchStartScale == nil else { return }
-                if dragStartOffset == nil { dragStartOffset = offset }
+                if dragStartOffset == nil {
+                    dragStartOffset = offset
+                    onUserManualPan?()
+                }
                 let base = dragStartOffset ?? .zero
                 let raw = CGSize(
                     width: base.width + value.translation.width,
@@ -1039,13 +1086,82 @@ struct InteractiveGeoPdfCanvasView: View {
         onCrosshairChanged(gp, pp)
     }
 
+    private func followPagePointPreservingScale(_ pagePoint: PagePoint) {
+        let rect = baseFittedRect(in: canvasSize)
+        let bx = rect.minX + CGFloat(pagePoint.x) * rect.width
+        let by = rect.minY + CGFloat(pagePoint.y) * rect.height
+        let cx = canvasSize.width / 2.0
+        let cy = canvasSize.height / 2.0
+        withAnimation(.easeOut(duration: 0.25)) {
+            offset = clampOffset(
+                CGSize(width: -(bx - cx) * scale, height: -(by - cy) * scale),
+                forScale: scale,
+                in: canvasSize
+            )
+        }
+        emitCrosshair(size: canvasSize)
+        scheduleHighResTileRender()
+    }
+
+    private func persistViewport() {
+        let d = UserDefaults.standard
+        let id = map.id
+        d.set(Double(scale), forKey: "amm_pdf_scale_\(id)")
+        d.set(Double(offset.width), forKey: "amm_pdf_offx_\(id)")
+        d.set(Double(offset.height), forKey: "amm_pdf_offy_\(id)")
+    }
+
+    private func restoreSavedViewport() {
+        let d = UserDefaults.standard
+        let id = map.id
+        let savedScale = d.double(forKey: "amm_pdf_scale_\(id)")
+        if savedScale >= Double(minScale) && savedScale <= Double(maxScale) {
+            scale = CGFloat(savedScale)
+            let ox = d.double(forKey: "amm_pdf_offx_\(id)")
+            let oy = d.double(forKey: "amm_pdf_offy_\(id)")
+            offset = clampOffset(CGSize(width: ox, height: oy), forScale: scale, in: canvasSize)
+        } else {
+            scale = 1.0
+            offset = .zero
+        }
+    }
+
+    private func cachedBaseImageURL(for mapId: String) -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let dir = caches.appendingPathComponent("pdf_base_cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("\(mapId).jpg")
+    }
+
     private func loadBasePdf() {
+        let mapId = map.id
         let path = map.filePath
+        let cacheURL = cachedBaseImageURL(for: mapId)
+
+        // Instant Resume Path: decode pre-rendered base JPEG synchronously (~15ms) so reopening NEVER shows "Merender GeoPDF..."!
+        if FileManager.default.fileExists(atPath: cacheURL.path),
+           let cachedImg = UIImage(contentsOfFile: cacheURL.path) {
+            baseImage = cachedImg
+            emitCrosshair(size: canvasSize)
+            if scale > 1.75 {
+                scheduleHighResTileRender()
+            }
+            return
+        }
+
+        // First-time open path: render base page and persist JPEG cache for instant future launches
+        baseImage = nil
         Task.detached(priority: .userInitiated) {
             let img = MapRepository.renderPdfBaseImage(pdfPath: path, maxDimension: 2048)
+            if let img, let jpeg = img.jpegData(compressionQuality: 0.90) {
+                try? jpeg.write(to: cacheURL, options: .atomic)
+            }
             await MainActor.run {
                 baseImage = img
                 emitCrosshair(size: canvasSize)
+                if scale > 1.75 {
+                    scheduleHighResTileRender()
+                }
             }
         }
     }

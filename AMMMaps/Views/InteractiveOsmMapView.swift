@@ -25,6 +25,7 @@ struct InteractiveOsmMapView: View {
     var mouseSnappingEnabled: Bool = false
     var pencilFreehandEnabled: Bool = false
     var isTouchLocked: Bool = false
+    var isFollowingGps: Bool = false
 
     let onCrosshairChanged: (GeoPoint) -> Void
     let onPlacemarkTapped: (UserPlacemark) -> Void
@@ -39,6 +40,7 @@ struct InteractiveOsmMapView: View {
     var snapCandidateProvider: ((GeoPoint) -> GeoPoint?)? = nil
     var onMouseSnapTapGeo: ((GeoPoint) -> Void)? = nil
     var onPencilFreehandCompleted: (([GeoPoint]) -> Void)? = nil
+    var onUserManualPan: (() -> Void)? = nil
 
     @ObservedObject private var tileManager = OsmTileManager.shared
 
@@ -119,18 +121,30 @@ struct InteractiveOsmMapView: View {
                 canvasSize = newSize
             }
             .onChange(of: zoom) { newZ in
+                persistOsmViewport()
                 onMetersPerPointChanged?(ProjectionMath.metersPerPixel(lat: centerLat, zoom: newZ))
             }
             .onChange(of: centerLat) { newLat in
+                persistOsmViewport()
                 onMetersPerPointChanged?(ProjectionMath.metersPerPixel(lat: newLat, zoom: zoom))
+            }
+            .onChange(of: centerLon) { _ in
+                persistOsmViewport()
             }
             .onChange(of: map.id) { _ in
                 initializeCamera()
+            }
+            .onChange(of: gpsState.geoPoint) { newGeo in
+                guard isFollowingGps, let g = newGeo else { return }
+                centerLat = g.latitude
+                centerLon = g.longitude
+                onCrosshairChanged(GeoPoint(latitude: centerLat, longitude: centerLon))
             }
             .onChange(of: jumpRequest) { req in
                 guard let req else { return }
                 centerLat = req.targetGeo.latitude
                 centerLon = req.targetGeo.longitude
+                // Strictly preserve user's chosen zoom when targetZoom == nil (My Location)
                 if let tz = req.targetZoom {
                     zoom = min(max(zoom, tz), Double(basemapStyle.maxZoom))
                 }
@@ -183,7 +197,30 @@ struct InteractiveOsmMapView: View {
         onCrosshairChanged(GeoPoint(latitude: centerLat, longitude: centerLon))
     }
 
+    private func persistOsmViewport() {
+        let d = UserDefaults.standard
+        let id = map.id
+        d.set(centerLat, forKey: "amm_osm_lat_\(id)")
+        d.set(centerLon, forKey: "amm_osm_lon_\(id)")
+        d.set(zoom, forKey: "amm_osm_zoom_\(id)")
+        d.set(true, forKey: "amm_osm_saved_\(id)")
+    }
+
     private func initializeCamera() {
+        let d = UserDefaults.standard
+        let id = map.id
+        if d.bool(forKey: "amm_osm_saved_\(id)") {
+            let sLat = d.double(forKey: "amm_osm_lat_\(id)")
+            let sLon = d.double(forKey: "amm_osm_lon_\(id)")
+            let sZ = d.double(forKey: "amm_osm_zoom_\(id)")
+            if sLat.isFinite && sLon.isFinite && sZ >= minZoom {
+                centerLat = min(max(sLat, -85.0), 85.0)
+                centerLon = min(max(sLon, -180.0), 180.0)
+                zoom = min(max(sZ, minZoom), Double(basemapStyle.maxZoom))
+                onCrosshairChanged(GeoPoint(latitude: centerLat, longitude: centerLon))
+                return
+            }
+        }
         if let first = placemarks.first {
             centerLat = first.latitude
             centerLon = first.longitude
@@ -482,14 +519,44 @@ struct InteractiveOsmMapView: View {
             if mpp > 0 {
                 let pxRadius = min(max(CGFloat(acc / mpp), 14), 160)
                 let accPath = Path(ellipseIn: CGRect(x: pt.x - pxRadius, y: pt.y - pxRadius, width: pxRadius * 2, height: pxRadius * 2))
-                context.fill(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.18)))
-                context.stroke(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.55)), lineWidth: 1.2)
+                context.fill(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.16)))
+                context.stroke(accPath, with: .color(Color(hex: 0x3B82F6, alpha: 0.48)), lineWidth: 1.2)
             }
+        }
+        // Directional Compass Flashlight Beam (cahaya sorot mengikuti kompas)
+        if let heading = gpsState.bearing, heading.isFinite {
+            let beamR: CGFloat = 52
+            let halfSweep = 29.0
+            var cone = Path()
+            cone.move(to: pt)
+            cone.addArc(
+                center: pt,
+                radius: beamR,
+                startAngle: .degrees(heading - 90.0 - halfSweep),
+                endAngle: .degrees(heading - 90.0 + halfSweep),
+                clockwise: false
+            )
+            cone.closeSubpath()
+            context.fill(
+                cone,
+                with: .radialGradient(
+                    Gradient(colors: [
+                        Color(hex: 0x38BDF8, alpha: 0.72),
+                        Color(hex: 0x2563EB, alpha: 0.36),
+                        Color(hex: 0x2563EB, alpha: 0.0)
+                    ]),
+                    center: pt,
+                    startRadius: 2,
+                    endRadius: beamR
+                )
+            )
         }
         let outer = Path(ellipseIn: CGRect(x: pt.x - 10, y: pt.y - 10, width: 20, height: 20))
         context.fill(outer, with: .color(.white))
         let inner = Path(ellipseIn: CGRect(x: pt.x - 7, y: pt.y - 7, width: 14, height: 14))
         context.fill(inner, with: .color(Color(hex: 0x2563EB)))
+        let gleam = Path(ellipseIn: CGRect(x: pt.x - 4, y: pt.y - 4, width: 4.5, height: 4.5))
+        context.fill(gleam, with: .color(Color(hex: 0x93C5FD, alpha: 0.75)))
     }
 
     private func drawStakeoutOverlay(context: inout GraphicsContext, size: CGSize, target: StakeoutTarget) {
@@ -648,6 +715,7 @@ struct InteractiveOsmMapView: View {
                 guard !isTouchLocked, draggingPlacemark == nil, !isPinching, pinchStartZoom == nil else { return }
                 if dragStartWorldCenter == nil {
                     dragStartWorldCenter = ProjectionMath.latLonToWorldPixel(lat: centerLat, lon: centerLon, zoom: zoom)
+                    onUserManualPan?()
                 }
                 guard let start = dragStartWorldCenter else { return }
                 let newGeo = ProjectionMath.worldPixelToLatLon(

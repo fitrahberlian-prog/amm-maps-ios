@@ -83,6 +83,7 @@ final class WatchViewModel: ObservableObject {
     private var isLuminanceReduced: Bool = false
 
     private static let batterySaverKey = "amm_watch_battery_saver"
+    private static let lastRouteMapKey = "amm_watch_last_route_map"
 
     var draftSymbol: WatchSymbolChoice {
         WatchFieldChoices.symbols[draftSymbolIdx % WatchFieldChoices.symbols.sizeSafe]
@@ -111,6 +112,10 @@ final class WatchViewModel: ObservableObject {
         syncManager.activate()
         bindStreams()
         startUnsafeRadiusPanicLoop()
+
+        if !savedEco && UserDefaults.standard.bool(forKey: Self.lastRouteMapKey) {
+            self.route = .mapViewer
+        }
 
         if !savedEco {
             refreshSync(silent: true)
@@ -307,6 +312,7 @@ final class WatchViewModel: ObservableObject {
         focusedMapPoint = focusPoint
         if mapState.isOsm { preferOsmOnWatch = true }
         route = .mapViewer
+        UserDefaults.standard.set(true, forKey: Self.lastRouteMapKey)
         applySmartPowerState()
         if !hasActiveGeoPdfImage && !mapState.isOsm {
             refreshSync(silent: true)
@@ -330,6 +336,9 @@ final class WatchViewModel: ObservableObject {
         case .compassNav:
             route = .pointList
         case .mapViewer, .quickAdd, .quickTap, .pointList:
+            if route == .mapViewer {
+                UserDefaults.standard.set(false, forKey: Self.lastRouteMapKey)
+            }
             syncManager.clearDetailTile()
             focusedMapPoint = nil
             route = .dashboard
