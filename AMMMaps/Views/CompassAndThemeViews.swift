@@ -525,7 +525,7 @@ struct LocationSourcePickerSheet: View {
     }
 }
 
-// MARK: - 6. iPhone/iPad Stonex RTK GNSS Bluetooth + NTRIP + Radio Base + Antenna Height Sheet
+// MARK: - 6. iPhone/iPad Stonex RTK GNSS Internal Radio + NTRIP + Bluetooth + Antenna Parameters Sheet
 
 struct RtkGnssClientSheet: View {
     @ObservedObject var locationManager: LocationElevationManager
@@ -544,6 +544,16 @@ struct RtkGnssClientSheet: View {
     @State private var password: String
     @State private var ggaDelayText: String
     @State private var poleHeightText: String
+    @State private var antennaType: AntennaMeasurementType
+    @State private var antennaOffsetText: String
+    @State private var radioChannel: Int
+    @State private var radioFreqText: String
+    @State private var radioProtocol: StonexRadioProtocol
+    @State private var radioSpacingKhz: Double
+    @State private var radioAutoSendSic: Bool
+    @State private var notifyBaseChange: Bool
+    @State private var showRadioAdvanced: Bool = false
+
     @State private var tcpHost: String
     @State private var tcpPortText: String
     @State private var selectedBtId: String
@@ -568,19 +578,66 @@ struct RtkGnssClientSheet: View {
         _username = State(initialValue: c.username)
         _password = State(initialValue: c.password)
         _ggaDelayText = State(initialValue: "\(c.ggaIntervalSec)")
-        _poleHeightText = State(initialValue: String(format: "%.2f", c.poleHeightMeters))
+        _poleHeightText = State(initialValue: String(format: "%.3f", c.poleHeightMeters))
+        _antennaType = State(initialValue: c.antennaMeasurementType)
+        _antennaOffsetText = State(initialValue: String(format: "%.3f", c.antennaPhaseOffsetMeters))
+        _radioChannel = State(initialValue: min(max(c.radioChannel, 1), 8))
+        _radioFreqText = State(initialValue: String(format: "%.5f", c.radioFrequencyMhz))
+        _radioProtocol = State(initialValue: c.radioProtocol)
+        _radioSpacingKhz = State(initialValue: c.radioChannelSpacingKhz)
+        _radioAutoSendSic = State(initialValue: c.radioAutoSendSic)
+        _notifyBaseChange = State(initialValue: c.notifyBaseCoordChange)
         _tcpHost = State(initialValue: c.roverTcpHost)
         _tcpPortText = State(initialValue: "\(c.roverTcpPort)")
         _selectedBtId = State(initialValue: c.bluetoothDeviceId)
         _selectedBtName = State(initialValue: c.bluetoothDeviceName)
     }
 
-    private var parsedPoleHeight: Double {
+    private var parsedMeasuredHeight: Double {
         let cleaned = poleHeightText.replacingOccurrences(of: ",", with: ".")
-        return min(max(Double(cleaned) ?? 2.0, 0.0), 10.0)
+        return min(max(Double(cleaned) ?? 1.600, 0.0), 10.0)
+    }
+
+    private var parsedAntennaOffset: Double {
+        let cleaned = antennaOffsetText.replacingOccurrences(of: ",", with: ".")
+        return min(max(Double(cleaned) ?? AntennaMeasurementType.stonexArpToApcMeters, 0.0), 0.5)
+    }
+
+    private var parsedRadioFreq: Double {
+        let cleaned = radioFreqText.replacingOccurrences(of: ",", with: ".")
+        return min(max(Double(cleaned) ?? StonexRadioChannelPreset.frequency(forChannel: radioChannel), 400.0), 480.0)
+    }
+
+    private func buildConfig() -> RtkNtripConfig {
+        RtkNtripConfig(
+            correctionMode: correctionMode,
+            profileName: profileName.trimmingCharacters(in: .whitespaces).isEmpty ? "IDN: PTVI (MIND ID)" : profileName,
+            host: host.trimmingCharacters(in: .whitespaces),
+            port: Int(portText) ?? 2001,
+            ntripVersion: ntripVersion,
+            mountpoint: mountpoint.trimmingCharacters(in: .whitespaces),
+            username: username.trimmingCharacters(in: .whitespaces),
+            password: password,
+            ggaIntervalSec: min(max(Int(ggaDelayText) ?? 5, 1), 30),
+            poleHeightMeters: parsedMeasuredHeight,
+            antennaMeasurementType: antennaType,
+            antennaPhaseOffsetMeters: parsedAntennaOffset,
+            radioChannel: min(max(radioChannel, 1), 8),
+            radioFrequencyMhz: parsedRadioFreq,
+            radioProtocol: radioProtocol,
+            radioChannelSpacingKhz: radioSpacingKhz,
+            radioAutoSendSic: radioAutoSendSic,
+            notifyBaseCoordChange: notifyBaseChange,
+            roverTransport: transport,
+            roverTcpHost: tcpHost.trimmingCharacters(in: .whitespaces),
+            roverTcpPort: Int(tcpPortText) ?? 9000,
+            bluetoothDeviceId: selectedBtId,
+            bluetoothDeviceName: selectedBtName
+        )
     }
 
     var body: some View {
+        let effectiveAntennaHeight = buildConfig().effectiveAntennaHeightMeters
         NavigationStack {
             Form {
                 // Live RTK Status Banner
@@ -603,9 +660,20 @@ struct RtkGnssClientSheet: View {
                             let hrmsTxt = fix.hrmsMeters.map { $0 < 1.0 ? String(format: "%.1f cm", $0 * 100.0) : String(format: "%.2f m", $0) } ?? "-"
                             let ageTxt = fix.diffAgeSeconds.map { String(format: " • Age %.1fs", $0) } ?? ""
                             let altTxt = fix.altitudeMeters.map { String(format: " • Elev %.3f m", $0) } ?? ""
-                            Text("Sat: \(fix.satellites) • HRMS: \(hrmsTxt)\(ageTxt)\(altTxt)")
+                            let baseTxt = fix.diffStationId.map { " • Base #\($0)" } ?? ""
+                            Text("Sat: \(fix.satellites) • HRMS: \(hrmsTxt)\(ageTxt)\(altTxt)\(baseTxt)")
                                 .font(.caption2.monospaced())
                                 .foregroundColor(.primary)
+                        }
+                        if let ack = st.lastRadioAck {
+                            Text(ack)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(Color(hex: 0x059669))
+                        }
+                        if let alertTxt = st.baseChangeAlert {
+                            Text("⚠ \(alertTxt)")
+                                .font(.caption2.weight(.bold))
+                                .foregroundColor(Color(hex: 0xDC2626))
                         }
                     }
                     .padding(.vertical, 4)
@@ -621,11 +689,83 @@ struct RtkGnssClientSheet: View {
                     Text("Status RTK GNSS")
                 }
 
-                // Antenna / Pole Height Adjustment (Live Editable!)
+                // Datalink / Communication Mode (Internal Radio vs NTRIP Internet)
+                Section {
+                    Picker("Communication Mode", selection: $correctionMode) {
+                        Text("Internal Radio").tag(RtkCorrectionMode.radioBaseUhf)
+                        Text("NTRIP (Internet)").tag(RtkCorrectionMode.ntripInternet)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if correctionMode == .radioBaseUhf {
+                        // Channel Picker (1: 438.12500 .. 8: 447.12500)
+                        Picker("Channel", selection: $radioChannel) {
+                            ForEach(StonexRadioChannelPreset.defaults) { preset in
+                                Text(preset.label)
+                                    .font(.body.monospaced())
+                                    .tag(preset.channel)
+                            }
+                        }
+                        .onChange(of: radioChannel) { newCh in
+                            let f = StonexRadioChannelPreset.frequency(forChannel: newCh)
+                            radioFreqText = String(format: "%.5f", f)
+                        }
+
+                        // Frequency (MHz)
+                        HStack {
+                            Text("Frequency")
+                            Spacer()
+                            TextField("441.12500", text: $radioFreqText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .font(.body.monospaced())
+                                .frame(width: 130)
+                            Text("MHz")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.secondary)
+                        }
+
+                        // Protocol Picker (Exact 8 Stonex Protocols)
+                        Picker("Protocol", selection: $radioProtocol) {
+                            ForEach(StonexRadioProtocol.allCases) { proto in
+                                Text(proto.label).tag(proto)
+                            }
+                        }
+
+                        // Advanced DisclosureGroup (Spacing, Air Baud, Auto #SIC)
+                        DisclosureGroup("Advanced", isExpanded: $showRadioAdvanced) {
+                            Picker("Channel Spacing", selection: $radioSpacingKhz) {
+                                Text("12.5 kHz").tag(12.5)
+                                Text("25.0 kHz").tag(25.0)
+                            }
+                            .pickerStyle(.segmented)
+
+                            HStack {
+                                Text("Air Baud Rate")
+                                Spacer()
+                                Text("\(radioProtocol.airBaud) bps")
+                                    .font(.caption.monospaced())
+                                    .foregroundColor(.secondary)
+                            }
+
+                            Toggle("Kirim perintah #SIC ke Rover", isOn: $radioAutoSendSic)
+                        }
+
+                        // Notify when base coordinates change toggle
+                        Toggle("Notify when base coordinates change", isOn: $notifyBaseChange)
+                    }
+                } header: {
+                    Text(correctionMode == .radioBaseUhf ? "Datalink • Radio Mode (Stonex)" : "Datalink")
+                }
+
+                // Antenna Parameters (Measured Height + Measurement Type -> Antenna Height + Apply)
                 Section {
                     HStack(spacing: 8) {
+                        Text("Measured Height")
+                            .font(.subheadline)
+                        Spacer()
                         Button {
-                            adjustPoleHeight(by: -0.10)
+                            adjustMeasuredHeight(by: -0.10)
                         } label: {
                             Image(systemName: "minus.circle.fill")
                                 .font(.title3)
@@ -633,20 +773,18 @@ struct RtkGnssClientSheet: View {
                         }
                         .buttonStyle(.plain)
 
-                        TextField("2.00", text: $poleHeightText)
+                        TextField("1.600", text: $poleHeightText)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.center)
-                            .font(.headline.monospaced())
-                            .onChange(of: poleHeightText) { _ in
-                                rtk.updatePoleHeightLive(parsedPoleHeight)
-                            }
+                            .font(.subheadline.weight(.bold).monospaced())
+                            .frame(width: 72)
 
                         Text("m")
-                            .font(.subheadline.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .foregroundColor(.secondary)
 
                         Button {
-                            adjustPoleHeight(by: 0.10)
+                            adjustMeasuredHeight(by: 0.10)
                         } label: {
                             Image(systemName: "plus.circle.fill")
                                 .font(.title3)
@@ -655,44 +793,70 @@ struct RtkGnssClientSheet: View {
                         .buttonStyle(.plain)
                     }
 
-                    HStack(spacing: 8) {
-                        ForEach([1.80, 2.00, 2.20], id: \.self) { preset in
+                    HStack(spacing: 6) {
+                        ForEach([1.600, 1.800, 2.000, 2.200], id: \.self) { preset in
                             Button {
-                                poleHeightText = String(format: "%.2f", preset)
-                                rtk.updatePoleHeightLive(preset)
+                                poleHeightText = String(format: "%.3f", preset)
                             } label: {
                                 Text(String(format: "%.2f m", preset))
-                                    .font(.caption.weight(.bold))
+                                    .font(.caption2.weight(.bold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 6)
-                                    .background(abs(parsedPoleHeight - preset) < 0.01 ? Color(hex: 0x059669) : Color.secondary.opacity(0.16))
-                                    .foregroundColor(abs(parsedPoleHeight - preset) < 0.01 ? .white : .primary)
+                                    .background(abs(parsedMeasuredHeight - preset) < 0.005 ? Color(hex: 0x059669) : Color.secondary.opacity(0.16))
+                                    .foregroundColor(abs(parsedMeasuredHeight - preset) < 0.005 ? .white : .primary)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
                             .buttonStyle(.plain)
                         }
                     }
+
+                    Picker("Measurement Type", selection: $antennaType) {
+                        ForEach(AntennaMeasurementType.allCases) { t in
+                            Text(t.label).tag(t)
+                        }
+                    }
+
+                    if antennaType != .phaseCenter {
+                        HStack {
+                            Text("APC Vertical Offset")
+                                .font(.subheadline)
+                            Spacer()
+                            TextField("0.078", text: $antennaOffsetText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .font(.subheadline.monospaced())
+                                .frame(width: 76)
+                            Text("m")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    HStack {
+                        Text("Antenna Height")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text(String(format: "%.3f m", effectiveAntennaHeight))
+                            .font(.headline.weight(.heavy).monospaced())
+                            .foregroundColor(Color(hex: 0x059669))
+                    }
+
+                    Button {
+                        rtk.applyConfigLive(buildConfig())
+                    } label: {
+                        Label(
+                            rtk.status.isConnected ? "Apply (Kirim ke Rover Stonex)" : "Apply (Simpan Pengaturan)",
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(hex: 0x1D4ED8))
                 } header: {
-                    Text("Tinggi Antena / Pole RTK")
+                    Text("Antenna Parameters")
                 } footer: {
-                    Text("Elevasi tanah otomatis dikurangi tinggi antena ini secara real-time.")
-                }
-
-                // Correction Source Mode
-                Section {
-                    Picker("Sumber Koreksi", selection: $correctionMode) {
-                        Text("Radio Base (UHF)").tag(RtkCorrectionMode.radioBaseUhf)
-                        Text("NTRIP (Internet)").tag(RtkCorrectionMode.ntripInternet)
-                    }
-                    .pickerStyle(.segmented)
-
-                    if correctionMode == .radioBaseUhf {
-                        Text("Mode Offline (Tanpa Internet): Rover menerima koreksi Radio UHF dari Base terpasang, lalu mengirim koordinat & elevasi FIX/FLOAT/SINGLE ke iPhone via Bluetooth/TCP.")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                } header: {
-                    Text("Sumber Koreksi RTK")
+                    Text("Elevasi tanah otomatis dikurangi Antenna Height (Measured Height + offset fase antena) secara real-time.")
                 }
 
                 // Rover Transport: Bluetooth BLE vs TCP/Wi-Fi
@@ -873,30 +1037,14 @@ struct RtkGnssClientSheet: View {
                     } else {
                         let canConnect = (transport == "BLUETOOTH" && !selectedBtId.isEmpty) || (transport == "TCP" && !tcpHost.isEmpty)
                         Button {
-                            let cfg = RtkNtripConfig(
-                                correctionMode: correctionMode,
-                                profileName: profileName.trimmingCharacters(in: .whitespaces).isEmpty ? "IDN: PTVI (MIND ID)" : profileName,
-                                host: host.trimmingCharacters(in: .whitespaces),
-                                port: Int(portText) ?? 2001,
-                                ntripVersion: ntripVersion,
-                                mountpoint: mountpoint.trimmingCharacters(in: .whitespaces),
-                                username: username.trimmingCharacters(in: .whitespaces),
-                                password: password,
-                                ggaIntervalSec: min(max(Int(ggaDelayText) ?? 5, 1), 30),
-                                poleHeightMeters: parsedPoleHeight,
-                                roverTransport: transport,
-                                roverTcpHost: tcpHost.trimmingCharacters(in: .whitespaces),
-                                roverTcpPort: Int(tcpPortText) ?? 9000,
-                                bluetoothDeviceId: selectedBtId,
-                                bluetoothDeviceName: selectedBtName
-                            )
+                            let cfg = buildConfig()
                             locationManager.setLocationSourceMode(.externalRtkBluetooth)
                             rtk.connect(with: cfg)
                         } label: {
                             Label(
                                 transport == "BLUETOOTH" && selectedBtId.isEmpty
                                     ? "Pilih Perangkat Bluetooth Dulu"
-                                    : (correctionMode == .radioBaseUhf ? "Hubungkan Radio RTK" : "Hubungkan RTK GNSS"),
+                                    : (correctionMode == .radioBaseUhf ? "Hubungkan Internal Radio" : "Hubungkan RTK GNSS"),
                                 systemImage: "antenna.radiowaves.left.and.right"
                             )
                             .font(.headline)
@@ -927,10 +1075,9 @@ struct RtkGnssClientSheet: View {
         }
     }
 
-    private func adjustPoleHeight(by delta: Double) {
-        let next = min(max(parsedPoleHeight + delta, 0.0), 10.0)
-        poleHeightText = String(format: "%.2f", next)
-        rtk.updatePoleHeightLive(next)
+    private func adjustMeasuredHeight(by delta: Double) {
+        let next = min(max(parsedMeasuredHeight + delta, 0.0), 10.0)
+        poleHeightText = String(format: "%.3f", next)
     }
 
     private func fetchMounts() {

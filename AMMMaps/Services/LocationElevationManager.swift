@@ -32,7 +32,101 @@ enum RtkCorrectionMode: String, Codable, CaseIterable, Equatable, Identifiable {
     var label: String {
         switch self {
         case .ntripInternet: return "NTRIP (Internet)"
-        case .radioBaseUhf: return "Radio Base (UHF)"
+        case .radioBaseUhf: return "Internal Radio (UHF)"
+        }
+    }
+}
+
+/// Exact Stonex Internal UHF Radio preset channels (matching Stonex Cube-a Radio Mode).
+struct StonexRadioChannelPreset: Identifiable, Equatable {
+    let channel: Int
+    let frequencyMhz: Double
+
+    var id: Int { channel }
+    var label: String {
+        String(format: "%d: %.5f", channel, frequencyMhz)
+    }
+
+    static let defaults: [StonexRadioChannelPreset] = [
+        StonexRadioChannelPreset(channel: 1, frequencyMhz: 438.12500),
+        StonexRadioChannelPreset(channel: 2, frequencyMhz: 440.12500),
+        StonexRadioChannelPreset(channel: 3, frequencyMhz: 441.12500),
+        StonexRadioChannelPreset(channel: 4, frequencyMhz: 442.12500),
+        StonexRadioChannelPreset(channel: 5, frequencyMhz: 443.12500),
+        StonexRadioChannelPreset(channel: 6, frequencyMhz: 444.12500),
+        StonexRadioChannelPreset(channel: 7, frequencyMhz: 446.12500),
+        StonexRadioChannelPreset(channel: 8, frequencyMhz: 447.12500)
+    ]
+
+    static func frequency(forChannel ch: Int) -> Double {
+        defaults.first(where: { $0.channel == ch })?.frequencyMhz ?? 441.12500
+    }
+}
+
+/// Exact Stonex Internal UHF Radio protocols (matching Stonex Cube-a Radio Mode).
+enum StonexRadioProtocol: String, Codable, CaseIterable, Equatable, Identifiable {
+    case satel = "SATEL"
+    case pccEot4fsk = "PCC_EOT_4FSK"
+    case pccEotGmsk = "PCC_EOT_GMSK"
+    case trimTalk450s = "TRIMTALK_450S"
+    case south9600 = "SOUTH_9600"
+    case trimMark3_19200 = "TRIMMARK_III_19200"
+    case south19200 = "SOUTH_19200"
+    case trimTalk4800 = "TRIMTALK_4800"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .satel: return "SATEL"
+        case .pccEot4fsk: return "PCC-EOT(4FSK)"
+        case .pccEotGmsk: return "PCC-EOT(GMSK)"
+        case .trimTalk450s: return "TrimTalk 450S(T)"
+        case .south9600: return "South 9600"
+        case .trimMark3_19200: return "TrimMark III 19200"
+        case .south19200: return "South 19200"
+        case .trimTalk4800: return "TrimTalk 4800"
+        }
+    }
+
+    var sicCode: String {
+        switch self {
+        case .satel: return "SATEL"
+        case .pccEot4fsk: return "PCC_EOT_4FSK"
+        case .pccEotGmsk: return "PCC_EOT_GMSK"
+        case .trimTalk450s: return "TRIMTALK"
+        case .south9600: return "SOUTH"
+        case .trimMark3_19200: return "TRIMMARK3"
+        case .south19200: return "SOUTH19200"
+        case .trimTalk4800: return "TRIMTALK4800"
+        }
+    }
+
+    var airBaud: Int {
+        switch self {
+        case .satel, .trimMark3_19200, .south19200: return 19200
+        case .pccEot4fsk, .pccEotGmsk, .trimTalk450s, .south9600: return 9600
+        case .trimTalk4800: return 4800
+        }
+    }
+}
+
+/// Stonex Antenna Measurement Type (Vertical height / Slant height / Phase center).
+/// Matches Cube-a: Measured Height 1.600 m + Vertical offset 0.078 m = Antenna Height 1.678 m.
+enum AntennaMeasurementType: String, Codable, CaseIterable, Equatable, Identifiable {
+    case verticalHeight = "VERTICAL_HEIGHT"
+    case slantHeight = "SLANT_HEIGHT"
+    case phaseCenter = "PHASE_CENTER"
+
+    static let stonexArpToApcMeters: Double = 0.078
+    static let stonexSlantRadiusMeters: Double = 0.077
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .verticalHeight: return "Vertical height"
+        case .slantHeight: return "Slant height"
+        case .phaseCenter: return "Phase center (APC)"
         }
     }
 }
@@ -105,6 +199,7 @@ struct RtkNmeaFix: Equatable {
     let hrmsMeters: Double?
     let vrmsMeters: Double?
     let diffAgeSeconds: Double?
+    let diffStationId: String?
     let bearingDeg: Double?
     let speedMps: Double?
     let tiltData: RtkTiltData?
@@ -119,7 +214,7 @@ struct RtkBleDeviceItem: Identifiable, Equatable {
 }
 
 struct RtkNtripConfig: Codable, Equatable {
-    var correctionMode: RtkCorrectionMode = .ntripInternet
+    var correctionMode: RtkCorrectionMode = .radioBaseUhf
     var profileName: String = "IDN: PTVI (MIND ID)"
     var host: String = "114.8.141.81"
     var port: Int = 2001
@@ -128,14 +223,37 @@ struct RtkNtripConfig: Codable, Equatable {
     var username: String = "vale1234"
     var password: String = "vale1234"
     var ggaIntervalSec: Int = 5
-    var poleHeightMeters: Double = 2.0
+    var poleHeightMeters: Double = 1.600
+    var antennaMeasurementType: AntennaMeasurementType = .verticalHeight
+    var antennaPhaseOffsetMeters: Double = AntennaMeasurementType.stonexArpToApcMeters
+    var radioChannel: Int = 3
+    var radioFrequencyMhz: Double = 441.12500
+    var radioProtocol: StonexRadioProtocol = .trimTalk4800
+    var radioChannelSpacingKhz: Double = 12.5
+    var radioAutoSendSic: Bool = true
+    var notifyBaseCoordChange: Bool = false
     var roverTransport: String = "BLUETOOTH" // "BLUETOOTH" (BLE UART) or "TCP" (Wi-Fi Rover)
     var roverTcpHost: String = "192.168.4.1"
     var roverTcpPort: Int = 9000
     var bluetoothDeviceId: String = ""
     var bluetoothDeviceName: String = ""
 
-    private static let storageKey = "amm_ios_rtk_ntrip_config_v7"
+    var effectiveAntennaHeightMeters: Double {
+        let h = min(max(poleHeightMeters, 0.0), 10.0)
+        let apc = min(max(antennaPhaseOffsetMeters, 0.0), 0.5)
+        switch antennaMeasurementType {
+        case .verticalHeight:
+            return h + apc
+        case .slantHeight:
+            let r = AntennaMeasurementType.stonexSlantRadiusMeters
+            let vert = h > r ? sqrt(h * h - r * r) : h
+            return vert + apc
+        case .phaseCenter:
+            return h
+        }
+    }
+
+    private static let storageKey = "amm_ios_rtk_ntrip_config_v71"
 
     static func load() -> RtkNtripConfig {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
@@ -155,7 +273,7 @@ struct RtkNtripConfig: Codable, Equatable {
 struct RtkClientStatus: Equatable {
     var isConnected: Bool = false
     var isNtripStreaming: Bool = false
-    var activeCorrectionMode: RtkCorrectionMode = .ntripInternet
+    var activeCorrectionMode: RtkCorrectionMode = .radioBaseUhf
     var rtcmBytesReceived: Int = 0
     var roverBytesReceived: Int = 0
     var nmeaSentencesCount: Int = 0
@@ -163,6 +281,8 @@ struct RtkClientStatus: Equatable {
     var latestTilt: RtkTiltData? = nil
     var statusText: String = "Belum terhubung"
     var lastRawNmea: String = ""
+    var lastRadioAck: String? = nil
+    var baseChangeAlert: String? = nil
 }
 
 struct GpsLocationState: Equatable {
@@ -282,6 +402,10 @@ final class RtkNmeaParser {
             let groundAlt = rawAlt.map { $0 - poleHeightMeters }
             let geoid = Double(parts[11])
             let diffAge = parts.count > 13 ? Double(parts[13]) : nil
+            let diffStationId: String? = parts.count > 14 ? {
+                let s = parts[14].trimmingCharacters(in: .whitespacesAndNewlines)
+                return s.isEmpty ? nil : s
+            }() : nil
             let fixQ = RtkFixQuality.fromGgaCode(q)
 
             let hrms: Double?
@@ -308,6 +432,7 @@ final class RtkNmeaParser {
                 hrmsMeters: hrms,
                 vrmsMeters: lastAltStd,
                 diffAgeSeconds: diffAge,
+                diffStationId: diffStationId,
                 bearingDeg: lastBearing,
                 speedMps: lastSpeedMps,
                 tiltData: activeTilt,
@@ -355,6 +480,7 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
     private var nmeaLineBuffer = ""
     private var latestGgaSentence: String? = nil
     private var lastSpokenQuality: RtkFixQuality? = nil
+    private var lastDiffStationId: String? = nil
     private let tts = AVSpeechSynthesizer()
     private var pendingScanAfterPowerOn = false
 
@@ -389,6 +515,62 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
         let clamped = min(max(meters, 0.0), 10.0)
         config.poleHeightMeters = clamped
         config.save()
+    }
+
+    /// Live Apply (matches Stonex Cube-a "Apply" button):
+    /// Saves Measured Height / Measurement Type / Radio Channel / Frequency / Protocol and,
+    /// if currently connected, immediately pushes Stonex #SIC commands over Bluetooth/TCP.
+    func applyConfigLive(_ newConfig: RtkNtripConfig) {
+        config = newConfig
+        config.save()
+        let freqStr = String(format: "%.5f", newConfig.radioFrequencyMhz)
+        if !status.isConnected {
+            status.activeCorrectionMode = newConfig.correctionMode
+            status.lastRadioAck = "Disimpan • Ch \(newConfig.radioChannel) (\(freqStr) MHz • \(newConfig.radioProtocol.label))"
+            return
+        }
+        if newConfig.correctionMode == .radioBaseUhf {
+            ggaTimer?.invalidate()
+            ggaTimer = nil
+            ntripConn?.cancel()
+            ntripConn = nil
+            status.isNtripStreaming = false
+            status.activeCorrectionMode = .radioBaseUhf
+            sendStonexInternalRadioConfig(newConfig)
+        } else {
+            status.activeCorrectionMode = .ntripInternet
+            if !newConfig.host.isEmpty && !newConfig.mountpoint.isEmpty {
+                startNtripStream(newConfig)
+            }
+        }
+    }
+
+    /// Sends standard Stonex / South SIC ASCII commands over Bluetooth BLE UART or TCP
+    /// to configure Internal UHF Radio Channel, Frequency (MHz), Protocol, Baud & Bandwidth.
+    func sendStonexInternalRadioConfig(_ cfg: RtkNtripConfig) {
+        let freq = min(max(cfg.radioFrequencyMhz, 400.0), 480.0)
+        let freqStr = String(format: "%.5f", freq)
+        let bwStr = cfg.radioChannelSpacingKhz >= 20.0 ? "25" : "12.5"
+        let ch = min(max(cfg.radioChannel, 1), 8)
+        let cmds = [
+            "#SIC,,SET,DEVICE.SYS_MODE,ROVER\r\n",
+            "#SIC,,SET,DEVICE.CUR_DATALINK,UHF\r\n",
+            "#SIC,,SET,RADIO.PROTOCOL,\(cfg.radioProtocol.sicCode)\r\n",
+            "#SIC,,SET,RADIO.BAUD,\(cfg.radioProtocol.airBaud)\r\n",
+            "#SIC,,SET,RADIO.BANDWIDTH,\(bwStr)\r\n",
+            "#SIC,,SET,RADIO.CHANNEL,\(ch)\r\n",
+            "#SIC,,SET,RADIO.FREQUENCE,\(freqStr)\r\n",
+            "#SIC,,SET,RADIO.CHANNEL_FREQUENCY,\(ch),\(freqStr)\r\n"
+        ]
+        for (idx, cmd) in cmds.enumerated() {
+            let delaySec = Double(idx) * 0.11
+            netQueue.asyncAfter(deadline: .now() + delaySec) { [weak self] in
+                self?.writeBytesToRover(Data(cmd.utf8))
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.status.lastRadioAck = "Radio diterapkan: Ch \(ch) (\(freqStr) MHz) • \(cfg.radioProtocol.label)"
+        }
     }
 
     private func ensureCentralManager() -> CBCentralManager {
@@ -465,6 +647,7 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
         config = newConfig
         config.save()
         lastSpokenQuality = nil
+        lastDiffStationId = nil
         nmeaLineBuffer = ""
         latestGgaSentence = nil
 
@@ -622,8 +805,15 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
             let isRadio = config.correctionMode == .radioBaseUhf
             status.isConnected = true
             status.activeCorrectionMode = config.correctionMode
-            status.statusText = isRadio ? "Radio Base UHF • Membaca NMEA..." : "Bluetooth RTK aktif • Membaca NMEA..."
-            if !isRadio && !config.host.isEmpty && !config.mountpoint.isEmpty {
+            status.statusText = isRadio
+                ? "Internal Radio Ch \(config.radioChannel) • Membaca NMEA..."
+                : "Bluetooth RTK aktif • Membaca NMEA..."
+            if isRadio && config.radioAutoSendSic {
+                let cfgCopy = config
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.sendStonexInternalRadioConfig(cfgCopy)
+                }
+            } else if !isRadio && !config.host.isEmpty && !config.mountpoint.isEmpty {
                 startNtripStream(config)
             }
         }
@@ -658,9 +848,15 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
                 DispatchQueue.main.async {
                     self.status.isConnected = true
                     self.status.activeCorrectionMode = cfg.correctionMode
-                    self.status.statusText = isRadio ? "TCP Radio UHF • Membaca NMEA..." : "TCP Rover aktif • Membaca NMEA..."
+                    self.status.statusText = isRadio
+                        ? "TCP Internal Radio Ch \(cfg.radioChannel) • Membaca NMEA..."
+                        : "TCP Rover aktif • Membaca NMEA..."
                 }
-                if !isRadio && !cfg.host.isEmpty && !cfg.mountpoint.isEmpty {
+                if isRadio && cfg.radioAutoSendSic {
+                    self.netQueue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                        self?.sendStonexInternalRadioConfig(cfg)
+                    }
+                } else if !isRadio && !cfg.host.isEmpty && !cfg.mountpoint.isEmpty {
                     self.startNtripStream(cfg)
                 }
                 self.receiveTcpLoop(conn)
@@ -712,7 +908,7 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
         }
     }
 
-    // MARK: - Binary-Safe NMEA Stream Decoder
+    // MARK: - Binary-Safe NMEA & @SIC Stream Decoder
 
     private func ingestRoverBytes(_ data: Data) {
         status.roverBytesReceived += data.count
@@ -722,18 +918,29 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
                 if !nmeaLineBuffer.isEmpty {
                     let line = nmeaLineBuffer
                     nmeaLineBuffer = ""
-                    if line.contains("$") {
+                    if line.contains("@") && line.uppercased().contains("SIC") {
+                        handleSicResponse(line)
+                    } else if line.contains("$") {
                         handleNmeaLine(line)
                     }
                 }
-            } else if c == "$" {
+            } else if c == "$" || c == "@" {
                 if nmeaLineBuffer.hasPrefix("$") {
                     handleNmeaLine(nmeaLineBuffer)
+                } else if nmeaLineBuffer.hasPrefix("@") && nmeaLineBuffer.uppercased().contains("SIC") {
+                    handleSicResponse(nmeaLineBuffer)
                 }
-                nmeaLineBuffer = "$"
+                nmeaLineBuffer = String(c)
             } else if !nmeaLineBuffer.isEmpty && nmeaLineBuffer.count < 220 && byte >= 32 && byte <= 126 {
                 nmeaLineBuffer.append(c)
             }
+        }
+    }
+
+    private func handleSicResponse(_ raw: String) {
+        if raw.uppercased().contains("OK") {
+            let freqStr = String(format: "%.5f", config.radioFrequencyMhz)
+            status.lastRadioAck = "Rover OK • Ch \(config.radioChannel) (\(freqStr) MHz • \(config.radioProtocol.label))"
         }
     }
 
@@ -755,8 +962,16 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
         status.nmeaSentencesCount += 1
         status.lastRawNmea = String(clean.prefix(80))
 
-        if let fix = parser.parseLine(clean, poleHeightMeters: config.poleHeightMeters) {
-            let prefix = config.correctionMode == .radioBaseUhf ? "UHF " : ""
+        if let fix = parser.parseLine(clean, poleHeightMeters: config.effectiveAntennaHeightMeters) {
+            if let stId = fix.diffStationId, fix.fixQuality != .invalid && fix.fixQuality != .single {
+                if let prev = lastDiffStationId, prev != stId, config.notifyBaseCoordChange {
+                    status.baseChangeAlert = "Koordinat / Stasiun Base berubah (ID \(prev) → \(stId))"
+                    speakIndonesian("Perhatian, stasiun Base R T K berubah")
+                }
+                lastDiffStationId = stId
+            }
+
+            let prefix = config.correctionMode == .radioBaseUhf ? "Ch\(config.radioChannel) " : ""
             let ageTxt = fix.diffAgeSeconds.map { String(format: " • Age %.1fs", $0) } ?? ""
             status.latestFix = fix
             if let t = fix.tiltData { status.latestTilt = t }
@@ -765,13 +980,13 @@ final class IosRtkGnssClient: NSObject, ObservableObject, CBCentralManagerDelega
 
             if rtkVoiceEnabled && fix.fixQuality != lastSpokenQuality {
                 lastSpokenQuality = fix.fixQuality
-                speakRtkStatus(fix.fixQuality)
+                speakIndonesian(fix.fixQuality.spokenIndonesian)
             }
         }
     }
 
-    private func speakRtkStatus(_ quality: RtkFixQuality) {
-        let utt = AVSpeechUtterance(string: quality.spokenIndonesian)
+    private func speakIndonesian(_ text: String) {
+        let utt = AVSpeechUtterance(string: text)
         utt.voice = AVSpeechSynthesisVoice(language: "id-ID")
         utt.rate = 0.50
         tts.stopSpeaking(at: .immediate)
